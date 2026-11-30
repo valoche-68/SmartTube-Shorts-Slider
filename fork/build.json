@@ -1,0 +1,11 @@
+{
+  "channel": "beta",
+  "upstream_tag": "32.86",
+  "upstream_commit": "5e31b3eb3b6166dcb7eb8d9ef65b07fd29fe957e",
+  "version_name": "32.86-slider.6",
+  "version_code": 247606,
+  "tag": "v32.86-beta-slider",
+  "fork_commit": "f5b25b8942a8dbaa400ee19371c78fa6fc9731ae",
+  "patch_sha256": "385ed1864cfbdce3dd723fb2ad4c0bb94d6aecb5120be062fd2d833feabdb90c",
+  "media_commit": "3e82ef2096cd46850c9f8e90e901b5e7cb64269d"
+}
