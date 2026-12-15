@@ -1,0 +1,11 @@
+{
+  "channel": "stable",
+  "upstream_tag": "32.97s",
+  "upstream_commit": "53cc10240ccbaf03f5ad55f10163be3a9f6b3a09",
+  "version_name": "32.97-slider.7",
+  "version_code": 248707,
+  "tag": "v32.97-stable-slider",
+  "fork_commit": "6a445123aa4c7ff1f9fcebda69d850f390d60d0e",
+  "patch_sha256": "6ff9f0af6b60b84daf94284b4cb326e58c29b3a13fcc13abd4eab313d9a975a7",
+  "media_commit": "ea0e04ad45427eff455eb1f2eb1323c697be4e6a"
+}
