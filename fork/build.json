@@ -1,0 +1,11 @@
+{
+  "channel": "beta",
+  "upstream_tag": "32.97",
+  "upstream_commit": "5847a66d41a433f003f661a2eb94d8e32426b868",
+  "version_name": "32.97-slider.7",
+  "version_code": 248707,
+  "tag": "v32.97-beta-slider",
+  "fork_commit": "b28af7242f322a697861c4f1e2df858595cd8be1",
+  "patch_sha256": "6ff9f0af6b60b84daf94284b4cb326e58c29b3a13fcc13abd4eab313d9a975a7",
+  "media_commit": "ea0e04ad45427eff455eb1f2eb1323c697be4e6a"
+}
