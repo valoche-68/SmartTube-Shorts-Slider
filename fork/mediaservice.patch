@@ -99,7 +99,7 @@ index 00000000..3cbde39f
 +    public synchronized void activate(String nonce) { active = nonce; }
 +}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonHelper.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonHelper.kt
-index 7dae8ad0..0041d784 100644
+index 31b4c054..3dd06dc7 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonHelper.kt
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/common/models/gen/CommonHelper.kt
 @@ -124,7 +124,7 @@ internal fun VideoItem.getPlaylistId() = navigationEndpoint?.getPlaylistId()
@@ -121,22 +121,25 @@ index 7dae8ad0..0041d784 100644
  internal fun TileItem.isMix() = ICON_TYPE_MIX == getIconType()
  internal fun TileItem.getQuery() = onSelectCommand?.getQuery()
  private fun TileItem.Header.getBadgeStyle() = tileHeaderRenderer?.thumbnailOverlays?.firstNotNullOfOrNull { it?.thumbnailOverlayTimeStatusRenderer?.style }
-@@ -273,6 +274,7 @@ internal fun LockupItem.getPlaylistId() = rendererContext?.getPlaylistId()
- internal fun LockupItem.getThumbnails() = getThumbnailView()?.image
- internal fun LockupItem.getBadgeText() = getBadge()?.text
- internal fun LockupItem.isLive() = Helpers.equalsAny(getBadge()?.badgeStyle, BADGE_STYLE_LIVE, LOCKUP_BADGE_STYLE_LIVE)
-+internal fun LockupItem.isShorts() = rendererContext?.commandContext?.onTap?.innertubeCommand?.reelWatchEndpoint != null
- internal fun LockupItem.getPercentWatched() = getOverlays()?.firstNotNullOfOrNull {
-     it?.thumbnailBottomOverlayViewModel?.progressBar?.thumbnailOverlayProgressBarViewModel?.startPercent }
- // The video without a badge, probably Watch again
-@@ -348,7 +350,8 @@ internal fun ItemWrapper.getPlaylistIndex() = getVideoItem()?.getPlaylistIndex()
+@@ -283,7 +284,8 @@ internal fun LockupItem.getFeedbackTokens() =
+     metadata?.lockupMetadataViewModel?.menuButton?.buttonViewModel?.onTap?.innertubeCommand?.getFeedbackTokens()
+ internal fun LockupItem.getChannelId() = rendererContext?.getBrowseId()
+ internal fun LockupItem.isMix() = LOCKUP_CONTENT_TYPE_PLAYLIST == contentType
+-internal fun LockupItem.isShorts() = LOCKUP_CONTENT_TYPE_SHORT == contentType
++internal fun LockupItem.isShorts() = LOCKUP_CONTENT_TYPE_SHORT == contentType ||
++    rendererContext?.commandContext?.onTap?.innertubeCommand?.reelWatchEndpoint != null
+ private fun LockupItem.getBadge() = getOverlays()?.firstNotNullOfOrNull { it?.thumbnailOverlayBadgeViewModel?.thumbnailBadges
+     ?: it?.thumbnailBottomOverlayViewModel?.badges }?.firstNotNullOfOrNull { it?.thumbnailBadgeViewModel }
+ private fun LockupItem.getOverlays() = getThumbnailView()?.overlays
+@@ -352,8 +354,8 @@ internal fun ItemWrapper.getPlaylistIndex() = getVideoItem()?.getPlaylistIndex()
  internal fun ItemWrapper.isLive() = getVideoItem()?.isLive() ?: getMusicItem()?.isLive() ?: getTileItem()?.isLive() ?: getLockupItem()?.isLive() ?: false
  internal fun ItemWrapper.isUpcoming() = getVideoItem()?.isUpcoming() ?: getMusicItem()?.isUpcoming() ?: getTileItem()?.isUpcoming() ?: false
  internal fun ItemWrapper.isMovie() = getVideoItem()?.isMovie() ?: getTileItem()?.isMovie() ?: false
--internal fun ItemWrapper.isShorts() = reelItemRenderer != null || shortsLockupViewModel != null || getVideoItem()?.isShorts() ?: getTileItem()?.isShorts() ?: false
+-internal fun ItemWrapper.isShorts() = reelItemRenderer != null || shortsLockupViewModel != null
+-        || getVideoItem()?.isShorts() ?: getTileItem()?.isShorts() ?: getLockupItem()?.isShorts() ?: false
 +internal fun ItemWrapper.isShorts() = reelItemRenderer != null || shortsLockupViewModel != null ||
 +    getVideoItem()?.isShorts() == true || getTileItem()?.isShorts() == true || getLockupItem()?.isShorts() == true
- internal fun ItemWrapper.isMix() = getTileItem()?.isMix() ?: false
+ internal fun ItemWrapper.isMix() = getTileItem()?.isMix() ?: getLockupItem()?.isMix() ?: false
  internal fun ItemWrapper.getDescriptionText() = getTileItem()?.getRichTextTileText()
  internal fun ItemWrapper.getContinuationToken() = getTileItem()?.getContinuationToken() ?: getContinuationItem()?.getContinuationToken()
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/PreparedShort.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/PreparedShort.java
@@ -206,7 +209,7 @@ index 00000000..145db629
 +    }
 +}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
-index d97984c3..f795cf5c 100644
+index 19599106..b308acd3 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 @@ -14,12 +14,6 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
@@ -625,10 +628,10 @@ index d97984c3..f795cf5c 100644
 \ No newline at end of file
 +}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
-index 2d3ac9b8..989171a2 100644
+index 610fbcd1..fec9dc24 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
-@@ -34,6 +34,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
+@@ -36,6 +36,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
          mVideoInfoApi = RetrofitHelper.create(VideoInfoApi.class);
      }
  

@@ -7,7 +7,10 @@ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate;
 import org.junit.Test;
+import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
+import org.junit.Before;
 import org.junit.runner.RunWith;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import java.lang.reflect.Field;
@@ -24,6 +27,10 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class PreparationStrategyTest {
+    @Before public void initializeMediaContext() {
+        GlobalPreferences.instance(RuntimeEnvironment.getApplication());
+    }
+
     @Test public void privateWrapperCacheNeverChangesTheActiveCache() throws Exception {
         Object activeContext = activeContext();
         MediaItemFormatInfo playing = format("playing", false);
@@ -55,9 +62,9 @@ public class PreparationStrategyTest {
         MediaItemFormatInfo fallback = format("next", false);
         FakeContext preparation = new FakeContext(format("next", true), fallback);
         assertSame(fallback, preparation.getFormatInfo("next", null));
-        assertEquals(Arrays.asList("auth", "legacy", "legacy", "innertube"), preparation.calls);
+        assertEquals(Arrays.asList("auth", "legacy", "legacy", "legacy", "legacy", "innertube"), preparation.calls);
         assertSame(fallback, preparation.getFormatInfo("next", null));
-        assertEquals(4, preparation.calls.size());
+        assertEquals(6, preparation.calls.size());
     }
 
     @Test public void finishingPreparationDoesNotClearForegroundRecoveryForTheSameVideo() {

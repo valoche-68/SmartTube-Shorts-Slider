@@ -594,7 +594,7 @@ index b40f477cf..ed28f6a5c 100644
          Video result = null;
  
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
-index e1830606d..c21e06065 100644
+index fb1575c44..dd076cd95 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
 @@ -1,6 +1,8 @@
@@ -797,7 +797,7 @@ index e1830606d..c21e06065 100644
                  break;
              case PlayerConstants.PLAYBACK_MODE_ONE:
                  if (VERSION.SDK_INT <= 19) {
-@@ -535,6 +621,7 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -528,6 +614,7 @@ public class VideoLoaderController extends BasePlayerController {
      @Override
      public void onMetadata(MediaItemMetadata metadata) {
          initRandomNext();
@@ -805,7 +805,7 @@ index e1830606d..c21e06065 100644
      }
  
      private void initRandomNext() {
-@@ -591,8 +678,12 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -584,8 +671,12 @@ public class VideoLoaderController extends BasePlayerController {
          Video video = getVideo();
          if (video != null && video.finishOnEnded) {
              playbackMode = PlayerConstants.PLAYBACK_MODE_CLOSE;
@@ -820,7 +820,7 @@ index e1830606d..c21e06065 100644
          }
          return playbackMode;
      }
-@@ -619,13 +710,31 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -612,13 +703,31 @@ public class VideoLoaderController extends BasePlayerController {
          }
      }
  
@@ -857,7 +857,7 @@ index e1830606d..c21e06065 100644
      }
  }
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java
-index 8b0774fd5..a0434c6b0 100644
+index 84f39076e..b3efbe3ed 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java
 @@ -238,6 +238,9 @@ public class PlayerSettingsPresenter extends BasePresenter<Void> {
@@ -1339,16 +1339,19 @@ index 000000000..86294dd53
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PlaybackNonceIsolationTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PlaybackNonceIsolationTest.java
 new file mode 100644
-index 000000000..9e9a1955d
+index 000000000..e64905865
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PlaybackNonceIsolationTest.java
-@@ -0,0 +1,101 @@
+@@ -0,0 +1,108 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import com.liskovsoft.youtubeapi.app.PlaybackNonceState;
 +import com.liskovsoft.youtubeapi.app.AppService;
 +import com.liskovsoft.youtubeapi.common.helpers.AppClient;
++import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
++import org.junit.Before;
 +import org.junit.runner.RunWith;
++import org.robolectric.RuntimeEnvironment;
 +import org.robolectric.RobolectricTestRunner;
 +import org.robolectric.annotation.Config;
 +import java.lang.reflect.Field;
@@ -1361,6 +1364,10 @@ index 000000000..9e9a1955d
 +@RunWith(RobolectricTestRunner.class)
 +@Config(sdk = 28)
 +public class PlaybackNonceIsolationTest {
++    @Before public void initializeMediaContext() {
++        GlobalPreferences.instance(RuntimeEnvironment.getApplication());
++    }
++
 +    @Test public void concurrentPreparationDoesNotChangeCurrentHistoryUntilActivation() throws Exception {
 +        PlaybackNonceState state = new PlaybackNonceState();
 +        assertEquals("current", state.get(() -> "current"));
@@ -1446,10 +1453,10 @@ index 000000000..9e9a1955d
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
 new file mode 100644
-index 000000000..79e01f3db
+index 000000000..b4f6ac2d8
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,226 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
@@ -1459,7 +1466,10 @@ index 000000000..79e01f3db
 +import com.liskovsoft.youtubeapi.common.helpers.AppClient;
 +import com.liskovsoft.youtubeapi.app.ReloadPlaybackGate;
 +import org.junit.Test;
++import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
++import org.junit.Before;
 +import org.junit.runner.RunWith;
++import org.robolectric.RuntimeEnvironment;
 +import org.robolectric.RobolectricTestRunner;
 +import org.robolectric.annotation.Config;
 +import java.lang.reflect.Field;
@@ -1476,6 +1486,10 @@ index 000000000..79e01f3db
 +@RunWith(RobolectricTestRunner.class)
 +@Config(sdk = 28)
 +public class PreparationStrategyTest {
++    @Before public void initializeMediaContext() {
++        GlobalPreferences.instance(RuntimeEnvironment.getApplication());
++    }
++
 +    @Test public void privateWrapperCacheNeverChangesTheActiveCache() throws Exception {
 +        Object activeContext = activeContext();
 +        MediaItemFormatInfo playing = format("playing", false);
@@ -1507,9 +1521,9 @@ index 000000000..79e01f3db
 +        MediaItemFormatInfo fallback = format("next", false);
 +        FakeContext preparation = new FakeContext(format("next", true), fallback);
 +        assertSame(fallback, preparation.getFormatInfo("next", null));
-+        assertEquals(Arrays.asList("auth", "legacy", "legacy", "innertube"), preparation.calls);
++        assertEquals(Arrays.asList("auth", "legacy", "legacy", "legacy", "legacy", "innertube"), preparation.calls);
 +        assertSame(fallback, preparation.getFormatInfo("next", null));
-+        assertEquals(4, preparation.calls.size());
++        assertEquals(6, preparation.calls.size());
 +    }
 +
 +    @Test public void finishingPreparationDoesNotClearForegroundRecoveryForTheSameVideo() {

@@ -3,7 +3,10 @@ package com.liskovsoft.smartyoutubetv2.common.misc;
 import com.liskovsoft.youtubeapi.app.PlaybackNonceState;
 import com.liskovsoft.youtubeapi.app.AppService;
 import com.liskovsoft.youtubeapi.common.helpers.AppClient;
+import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
+import org.junit.Before;
 import org.junit.runner.RunWith;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.annotation.Config;
 import java.lang.reflect.Field;
@@ -16,6 +19,10 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 28)
 public class PlaybackNonceIsolationTest {
+    @Before public void initializeMediaContext() {
+        GlobalPreferences.instance(RuntimeEnvironment.getApplication());
+    }
+
     @Test public void concurrentPreparationDoesNotChangeCurrentHistoryUntilActivation() throws Exception {
         PlaybackNonceState state = new PlaybackNonceState();
         assertEquals("current", state.get(() -> "current"));
