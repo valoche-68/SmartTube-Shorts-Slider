@@ -79,5 +79,6 @@ jobs:
           path: |
             release-build/*/common/build/reports/tests/
             release-build/*/MediaServiceCore/youtubeapi/build/reports/tests/
+            release-build/*/exoplayer-amzn-2.10.6/library/sabr/build/reports/tests/
           retention-days: 30
           if-no-files-found: ignore

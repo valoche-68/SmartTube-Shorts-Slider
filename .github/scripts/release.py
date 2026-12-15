@@ -307,11 +307,12 @@ The maintainer's Fire TV test and speed comparison remain pending.
 
 def build(folder, provenance):
     flavor = 'St' + provenance['channel']
-    run('bash', 'gradlew', ':common:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsPreferencesTest', '--tests', '*NextVideoPreloaderTest',
+    run('bash', 'gradlew', '--init-script', ROOT / '.github/scripts/sabr-tests.gradle',
+        ':common:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsPreferencesTest', '--tests', '*NextVideoPreloaderTest',
         '--tests', '*PlaybackNonceIsolationTest', '--tests', '*VideoShortsClassificationTest', '--tests', '*ShortsNavigationTest', '--tests', '*SuggestionsControllerTest',
         '--tests', '*PreparationStrategyTest', '--tests', '*ShortsPreparationLifecycleTest',
         ':youtubeapi:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsIdentityTest',
-        ':exoplayer-library-sabr:test' + flavor + 'DebugUnitTest', '--tests', '*SabrCdnSelectorTest',
+        ':exoplayer-library-sabr:test' + flavor + 'DebugUnitTest',
         ':smarttubetv:assemble' + flavor + 'Release', '--console=plain', cwd=folder)
     assets = make_assets(folder, provenance)
     run('git', 'archive', '--format=tar.gz', '-o', assets / 'source.tar.gz',
@@ -391,7 +392,10 @@ def publish(folder, provenance, assets):
     verify_remote_assets(tag, assets)
     gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest=' + ('true' if provenance['channel'] == 'stable' else 'false'))
     commit_metadata(assets, provenance['channel'])
-    gh('workflow', 'run', 'virustotal_scan.yml', '--repo', REPO, '-f', 'release_tag=' + tag)
+    try:
+        gh('workflow', 'run', 'virustotal_scan.yml', '--repo', REPO, '-f', 'release_tag=' + tag)
+    except subprocess.CalledProcessError:
+        print(f'Warning: {tag} is published, but VirusTotal could not be dispatched.', file=sys.stderr)
 
 
 def state_read():

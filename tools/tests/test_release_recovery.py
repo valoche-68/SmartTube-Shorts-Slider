@@ -109,6 +109,19 @@ class PublicationRecoveryTest(unittest.TestCase):
             self.publish({'isDraft': False})
         self.assertEqual(self.calls, [])
 
+    def test_scan_dispatch_failure_keeps_verified_publication_successful(self):
+        original = self.gh
+
+        def gh(*args):
+            if args[:2] == ('workflow', 'run'):
+                raise subprocess.CalledProcessError(1, args)
+            return original(*args)
+
+        with patch.object(self, 'gh', side_effect=gh):
+            self.publish()
+        self.assertEqual(self.remote, self.expected)
+        self.assertTrue(any(args[:2] == ('release', 'edit') for args in self.calls))
+
     def test_empty_draft_is_visible_through_cli_without_rest_tag_lookup(self):
         with patch.object(release, 'api', side_effect=AssertionError('REST tag endpoint hides drafts')), \
              patch.object(release, 'gh', return_value=json.dumps({'isDraft': True, 'assets': []})) as gh:

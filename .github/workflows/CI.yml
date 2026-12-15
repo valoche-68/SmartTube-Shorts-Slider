@@ -58,18 +58,18 @@ jobs:
       - name: Validate both Android variants
         if: inputs.build_install_apk != true
         run: >-
-          bash gradlew :common:testStstableDebugUnitTest
+          bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstableDebugUnitTest
           --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest'
           --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest'
           --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest'
           :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest'
-          :exoplayer-library-sabr:testStstableDebugUnitTest --tests '*SabrCdnSelectorTest'
+          :exoplayer-library-sabr:testStstableDebugUnitTest
           :common:testStbetaDebugUnitTest
           --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest'
           --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest'
           --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest'
           :youtubeapi:testStbetaDebugUnitTest --tests '*ShortsIdentityTest'
-          :exoplayer-library-sabr:testStbetaDebugUnitTest --tests '*SabrCdnSelectorTest'
+          :exoplayer-library-sabr:testStbetaDebugUnitTest
           :smarttubetv:assembleStstableDebug :smarttubetv:assembleStbetaDebug --console=plain
       - name: Build verified stable and beta APKs for validation
         if: github.event_name == 'workflow_dispatch' && inputs.build_install_apk == true

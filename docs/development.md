@@ -28,12 +28,12 @@ Install JDK 17, Android SDK 34, build-tools 30.0.3 and NDK 21.0.6113669. Configu
 git config core.hooksPath .githooks
 python3 .github/scripts/check_sensitive_files.py
 python3 -m unittest discover -s tools/tests -v
-bash gradlew :common:testStstableDebugUnitTest \
+bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstableDebugUnitTest \
   --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest' \
   --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest' \
   --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest' \
   :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest' \
-  :exoplayer-library-sabr:testStstableDebugUnitTest --tests '*SabrCdnSelectorTest'
+  :exoplayer-library-sabr:testStstableDebugUnitTest
 ```
 
 The common module pins Robolectric to 4.11.1 for these tests under JDK 17; the previous 4.6.1 version cannot instrument Java 17 classes.
