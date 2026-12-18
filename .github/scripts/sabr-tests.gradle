@@ -1,0 +1,8 @@
+gradle.beforeProject { project ->
+    if (project.path == ':exoplayer-library-sabr') {
+        // Match the common module's Robolectric version for Java 17.
+        project.configurations.matching { it.name.contains('UnitTest') }.configureEach {
+            resolutionStrategy.force 'org.robolectric:robolectric:4.11.1'
+        }
+    }
+}
