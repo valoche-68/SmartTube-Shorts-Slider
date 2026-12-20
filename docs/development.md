@@ -18,11 +18,13 @@ git submodule update --init --recursive
 python3 fork/apply_media_patch.py
 ```
 
-Both media patches are included in every published tag; there is no dependency on a private submodule commit. The local script selects the patch based on the official media commit and rejects unknown commits. Stable and beta 32.97 pin the same media commit; both patches retain isolated next-Short preparation and the upstream client-selection API.
+Both media patches are included in every published tag; there is no dependency on a private submodule commit. On `main` (without `fork/build.json`), the local script selects the patch from `fork/config.json` and rejects unknown commits. On a published tag checkout, it reads `fork/build.json` (`channel`, `media_commit` and `patch_sha256`), verifies that the fork patch digest and the pinned `MediaServiceCore` submodule match the build metadata, and applies the channel’s media patch idempotently—even when the tag’s official media commit has advanced beyond `main`’s development base in `fork/config.json` (for example `v32.99-stable-slider` and `v32.99-beta-slider` while `main` stays on `32.97`). Uninitialized submodules, mismatched pins or inconsistent metadata are rejected before modifying any file.
+
+Already-published immutable tags created before this script update (such as `v32.83-beta-slider` through `v32.99-stable-slider` when their media commit differs from `fork/config.json`) still bundle the earlier script; to build those older tags locally, apply the tag’s `fork/mediaservice.patch` (or `fork/mediaservice-beta.patch` for beta) inside `MediaServiceCore` after checking `fork/build.json`, or run the updated `fork/apply_media_patch.py` from `main`. On `main`, the current development base (`32.97`) pins the same media commit for stable and beta; both patches retain isolated next-Short preparation and the upstream client-selection API.
 
 ## Development
 
-Install JDK 17, Android SDK 34, build-tools 30.0.3 and NDK 21.0.6113669. Configure `local.properties` or `ANDROID_HOME`. Never commit `keystore.properties`, a key or a password. Enable the local hook and run checks with:
+Install JDK 17 (required by Gradle 7.5; newer JDKs such as JDK 21 are not supported), Android SDK 34, build-tools 30.0.3 and NDK 21.0.6113669 (optional for local debug builds, which only warn on native library stripping, required for release builds). Configure `local.properties` or `ANDROID_HOME`. Never commit `keystore.properties`, a key or a password. Enable the local hook and run checks with:
 
 ```sh
 git config core.hooksPath .githooks
@@ -38,20 +40,20 @@ bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstabl
 
 The common module pins Robolectric to 4.11.1 for these tests under JDK 17; the previous 4.6.1 version cannot instrument Java 17 classes.
 
-After changing the application or submodule, **increment the release revision**, run `python3 fork/update_patches.py`, then review the application patch and both media-channel patches. Application patch generation uses an explicit list of public files. Do not make general video-engine changes without specific validation.
+After changing the application or submodule, run `python3 fork/update_patches.py`, then review the application patch and both media-channel patches; explicitly **increment the release revision** in `fork/config.json` when publishing a hotfix on an already published official version (keep the same revision if you intend to target only the next official version). Application patch generation uses an explicit list of public files. Do not make general video-engine changes without specific validation.
 
 Covered behavior includes preference migration, consistent native preferences, independently hiding the button, deduplicated and cancellable preparation requests, single-use cache entries, expiration and an isolated history context. Navigation tests also check Shorts identity retention, mixed lists without a section playlist, end-of-list behavior and cancellation of late responses. Preparation reuses the format provider in a separate instance; normal playback keeps its own fallbacks if preparation fails.
 
 ## Reproduce a release from the main repository
 
 ```sh
-python3 .github/scripts/release.py prepare --channel stable --tag 32.97s --folder /new/path/build-stable
+python3 .github/scripts/release.py prepare --channel stable --tag 32.99s --folder /new/path/build-stable
 python3 .github/scripts/release.py build --channel stable --folder /new/path/build-stable
 ```
 
 Preparation requires either the local signing configuration ignored by Git, or the `SIGNING_KEY` (base64), `KEY_STORE_PASSWORD`, `ALIAS` and `KEY_PASSWORD` environment variables. The key must match the configured public fingerprint. After building, APK checks cover the package, internal version, signature, native libraries and compiled update URLs.
 
-An official version code `N` and fork revision `R` produce `N * 100 + R`, with `1 ≤ R < 100`. For example, 2487 and revision 7 produce 248707. The corresponding tags are `v32.97-stable-slider` and `v32.97-beta-slider`. The revision remains in internal APK metadata for updates; it does not appear in the tag, download filenames or release presentation. Visible titles remain “SmartTube Shorts Slider 32.97 — stable” and “SmartTube Shorts Slider 32.97 — beta”. Never replace binaries for an already published tag; increment the revision.
+An official version code `N` and fork revision `R` produce `N * 100 + R`, with `1 ≤ R < 100` and `2449 < versionCode < 2_100_000_000`. For example, official `32.99` (`2489`) and revision `7` produce `248907`, while `main`’s comparison base in `fork/config.json` may remain on an earlier base (`32.97` / `2487`) as long as the reviewed patches apply cleanly and pass validation. The standard public tags are `v32.99-stable-slider` and `v32.99-beta-slider`. The revision remains in internal APK metadata for updates; it does not appear in the standard tag, download filenames or release presentation. Visible titles remain “SmartTube Shorts Slider 32.99 — stable” and “SmartTube Shorts Slider 32.99 — beta”. Never replace binaries for an already published tag. To publish a hotfix on an already published official version, explicitly increment `revision` in `fork/config.json`: `release.py` keeps the visible title unchanged and publishes under the technical tag `v<version>-<channel>-slider.<R>` (for example `v32.99-stable-slider.8`) once the base tag is already published. To target only the next official version, `revision` may be kept unchanged.
 
 ## GitHub automation
 
@@ -59,7 +61,7 @@ The `release-shorts-slider.yml` workflow runs every six hours or manually. It ch
 
 Publication uses a draft whose files are downloaded and compared before it becomes public. The tag points to the compiled source commit. OTA metadata changes only after verified publication. The stable manifest is also available under the `smarttube_stable2.json` alias.
 
-The `.github/release-state.json` file on `main` records results by channel, official commit and patch digest. No separate automation branch is needed. An identical failure is skipped on later runs. To retry, run manually with `retry=true`. If an upload response is lost, existing files are reconciled by name and bytes, then missing files are uploaded. The complete set is required before publication.
+The `.github/release-state.json` file on `main` records results by channel, official commit and patch digest. No separate automation branch is needed. An identical failure is skipped on later runs. To retry, run manually with `retry=true`. When the patch digest changes without incrementing `revision` while the same official base and revision are already proved published via state, scheduled cron runs skip publication (waiting for the next official version), whereas a strict manual run refuses instead of replacing a published tag or publishing an ambiguous revision. If an upload response is lost, existing files are reconciled by name and bytes, then missing files are uploaded. The complete set is required before publication.
 
 After an interruption, keep the draft and its tag. Read uploaded files with `gh release view`, which supports drafts. A rerun can reuse `release-build/<channel>` after checking sources, signatures and architectures. If the runner is gone, it rebuilds from the existing tag’s exact commit after verifying provenance and submodules; the tag and application code remain unchanged. An incomplete local build is kept for inspection. Already-uploaded files must match the rebuilt bytes; any mismatch blocks resumption. No draft or tag is automatically deleted. Published APKs are not replaced. Verified release files are also kept for 30 days as GitHub Actions artifacts, including after failure, without private signing material. A metadata-publication failure can be repaired by a rerun that verifies the existing release’s sources. An uncertain state-write response is checked by rereading, with at most three attempts; a different concurrent state is preserved. Before writing OTA metadata, each publication fast-forwards to the latest `main` commits to retain state recorded between the two channels. A change limited to the state file does not rerun Android validation.
 
@@ -69,7 +71,7 @@ Test reports are kept for 30 days in Actions artifacts. No workflow immediately 
 
 The script is not a validated alternative to the Shorts Slider APK. Reported official-app trials did not reproduce the expected behavior. Synthetic tests validate only preferences and backups; see [this approach’s status](official-settings.md).
 
-Before accepting a new official version, compare its `PlayerTweaksData`, `PlayerData`, `GeneralData`, `AppPrefs` and `SharedPreferencesBase` preferences with the supported versions. Validate encoding, indices, defaults and restoration, then add the version to the script’s compatibility table and documentation. APK automation must not silently expand the script’s compatibility.
+Compatibility is explicitly limited to official versions `32.56` (`2446`) and `32.68` (`2458`); newer official versions are rejected until reviewed. Before accepting a new official version, compare its `PlayerTweaksData`, `PlayerData`, `GeneralData`, `AppPrefs` and `SharedPreferencesBase` preferences with the supported versions. Validate encoding, indices, defaults and restoration, then add the version to the script’s compatibility table and documentation. APK automation must not silently expand the script’s compatibility.
 
 ## Device validation
 

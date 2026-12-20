@@ -69,6 +69,236 @@ class ReleaseChecksTest(unittest.TestCase):
             self.assertNotIn('slider.2', json.dumps(metadata['package']))
             self.assertNotIn('slider.2', (folder / 'release_notes.md').read_text())
 
+    def test_hotfix_public_assets_keep_clean_filenames_notes_and_title_while_updating_ota(self):
+        with tempfile.TemporaryDirectory() as temp:
+            folder = Path(temp)
+            output = folder / 'smarttubetv/build/outputs/apk/ststable/release'
+            output.mkdir(parents=True)
+            tag = release.public_tag('32.99s', 'stable', 8)
+            info = dict(channel='stable', upstream_tag='32.99s', upstream_commit='official',
+                        source_commit='exact-source', version_name='32.99-slider.8', version_code=248908,
+                        tag=tag)
+            for arch in release.ARCHES:
+                name = 'SmartTube_Shorts_Slider_stable_32.99-slider.8_' + arch + '.apk'
+                (output / name).write_bytes(('signed hotfix ' + arch).encode())
+
+            def checked(path, provenance, arch):
+                return dict(file=path.name, sha256=release.digest(path), architectures=[arch])
+
+            with patch.dict(release.CONFIG, {'revision': 8}), \
+                 patch.object(release, 'verify_apk', side_effect=checked):
+                assets = release.make_assets(folder, info)
+
+            self.assertEqual(tag, 'v32.99-stable-slider.8')
+            for record in info['apks']:
+                self.assertNotIn('slider.8', record['file'])
+                self.assertIn('32.99-slider_', record['file'])
+            notes = (folder / 'release_notes.md').read_text()
+            self.assertIn('**32.99-slider**', notes)
+            self.assertNotIn('slider.8', notes)
+            for manifest in ('smarttube_stable.json', 'smarttube_stable2.json'):
+                metadata = json.loads((assets / manifest).read_text())
+                self.assertEqual(metadata['32.99-slider.8']['versionCode'], 248908)
+                for urls in metadata['package'].values():
+                    self.assertEqual(len(urls), 1)
+                    self.assertIn('/releases/download/v32.99-stable-slider.8/SmartTube_Shorts_Slider_stable_32.99-slider_', urls[0])
+
+            gh_calls = []
+
+            def fake_gh(*args):
+                gh_calls.append(args)
+                if args[:2] == ('release', 'view'):
+                    return json.dumps({'isDraft': True, 'assets': [{'name': p.name, 'state': 'uploaded'} for p in assets.iterdir()]})
+                if args[:2] == ('release', 'download'):
+                    dest = Path(args[args.index('--dir') + 1])
+                    for p in assets.iterdir():
+                        (dest / p.name).write_bytes(p.read_bytes())
+                return ''
+
+            with patch.object(release, 'run'), patch.object(release, 'existing_release', return_value=None), \
+                 patch.object(release, 'gh', side_effect=fake_gh), patch.object(release, 'commit_metadata'):
+                release.publish(folder, info, assets)
+
+            create_call = next(args for args in gh_calls if args[:2] == ('release', 'create'))
+            self.assertEqual(create_call[2], 'v32.99-stable-slider.8')
+            title = create_call[create_call.index('--title') + 1]
+            self.assertEqual(title, 'SmartTube Shorts Slider 32.99 — stable')
+            self.assertNotIn('.8', title)
+            self.assertIn(('release', 'edit', 'v32.99-stable-slider.8', '--repo', release.REPO, '--draft=false', '--latest=true'), gh_calls)
+            self.assertIn(('workflow', 'run', 'virustotal_scan.yml', '--repo', release.REPO, '-f', 'release_tag=v32.99-stable-slider.8'), gh_calls)
+
+    def test_prepare_and_build_include_privacy_files_in_tag_and_source_archive(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+
+            def git(repo, *args):
+                return subprocess.check_output(
+                    ['git', '-c', 'protocol.file.allow=always', '-C', str(repo), *args],
+                    text=True, stderr=subprocess.PIPE
+                ).strip()
+
+            def init_repo(path):
+                path.mkdir(parents=True)
+                git(path, 'init', '--initial-branch=main')
+                git(path, 'config', 'user.name', 'Test')
+                git(path, 'config', 'user.email', 'test@example.invalid')
+                git(path, 'config', 'commit.gpgsign', 'false')
+
+            media_upstream = root / 'media-upstream'
+            init_repo(media_upstream)
+            (media_upstream / 'media.txt').write_text('upstream media\n')
+            git(media_upstream, 'add', '.')
+            git(media_upstream, 'commit', '-m', 'Initial media')
+            media_base = git(media_upstream, 'rev-parse', 'HEAD')
+            (media_upstream / 'media.txt').write_text('patched media\n')
+            media_patch_text = git(media_upstream, 'diff')
+            git(media_upstream, 'checkout', '--', 'media.txt')
+
+            upstream = root / 'upstream'
+            init_repo(upstream)
+            (upstream / 'build.gradle').write_text('// root gradle\n')
+            (upstream / 'smarttubetv').mkdir()
+            (upstream / 'smarttubetv/build.gradle').write_text(
+                'def project = "SmartTube"\nversionName "32.99"\nversionCode 2489\n'
+                "abiFilters 'armeabi-v7a', 'arm64-v8a'\n"
+            )
+            for flavor in ('ststable', 'stbeta'):
+                (upstream / f'common/src/{flavor}/res/values').mkdir(parents=True)
+                (upstream / f'common/src/{flavor}/res/values/update_urls.xml').write_text('<resources/>\n')
+            (upstream / 'app.txt').write_text('upstream app\n')
+            (upstream / 'PRIVACY.md').write_text('upstream privacy without fork notice\n')
+            git(upstream, 'submodule', 'add', str(media_upstream), 'MediaServiceCore')
+            git(upstream, 'add', '.')
+            git(upstream, 'commit', '-m', 'Upstream 32.99s')
+            git(upstream, 'tag', '32.99s')
+            (upstream / 'app.txt').write_text('patched app\n')
+            shorts_patch_text = git(upstream, 'diff', 'app.txt')
+            git(upstream, 'checkout', '--', 'app.txt')
+
+            fork_root = root / 'fork-root'
+            init_repo(fork_root)
+            for directory in ('.github', '.githooks', 'tools', 'docs', 'fork'):
+                (fork_root / directory).mkdir()
+                (fork_root / directory / 'keep.txt').write_text(directory + '\n')
+            for name in ('README.md', 'README.fr.md', 'LICENSE', '.gitignore', '.gitattributes'):
+                (fork_root / name).write_text(f'fork {name}\n')
+            (fork_root / 'PRIVACY.md').write_text('fork privacy EN\n')
+            (fork_root / 'PRIVACY.fr.md').write_text('fork privacy FR\n')
+            config = dict(release.CONFIG, revision=8, media_base_commit=media_base, media_beta_base_commit=media_base)
+            (fork_root / 'fork/config.json').write_text(json.dumps(config, indent=2) + '\n')
+            (fork_root / 'fork/shorts.patch').write_text(shorts_patch_text + '\n')
+            (fork_root / 'fork/mediaservice.patch').write_text(media_patch_text + '\n')
+            (fork_root / 'fork/mediaservice-beta.patch').write_text(media_patch_text + '\n')
+            (fork_root / 'fork/apply_media_patch.py').write_text('# stub\n')
+            (fork_root / 'keystore.properties').write_text('storeFile=dummy\n')
+            git(fork_root, 'add', '-A')
+            git(fork_root, 'commit', '-m', 'Fork main')
+
+            real_run = release.run
+
+            def run_allow_file(*args, **kwargs):
+                if args and args[0] == 'git':
+                    return real_run('git', '-c', 'protocol.file.allow=always', *args[1:], **kwargs)
+                return real_run(*args, **kwargs)
+
+            build_dir = root / 'build-hotfix'
+            with patch.object(release, 'ROOT', fork_root), patch.object(release, 'CONFIG', config), \
+                 patch.object(release, 'remote_url', return_value=str(upstream)), \
+                 patch.object(release, 'run', side_effect=run_allow_file), \
+                 patch.dict('os.environ', {'SIGNING_KEY': ''}, clear=False):
+                with self.assertRaisesRegex(RuntimeError, 'Unexpected release tag'):
+                    release.prepare('stable', '32.99s', root / 'bad-tag', target_tag='v32.99-stable-slider.9')
+                provenance = release.prepare('stable', '32.99s', build_dir, target_tag='v32.99-stable-slider.8')
+
+            self.assertEqual(provenance['tag'], 'v32.99-stable-slider.8')
+            self.assertEqual(provenance['version_name'], '32.99-slider.8')
+            self.assertEqual(provenance['version_code'], 248908)
+            commit = provenance['source_commit']
+            self.assertEqual(git(build_dir, 'show', f'{commit}:PRIVACY.md'), 'fork privacy EN')
+            self.assertEqual(git(build_dir, 'show', f'{commit}:PRIVACY.fr.md'), 'fork privacy FR')
+            self.assertEqual(json.loads(git(build_dir, 'show', f'{commit}:fork/build.json'))['tag'], 'v32.99-stable-slider.8')
+
+            assets = build_dir / 'release_assets'
+            assets.mkdir()
+
+            def archive_only(*args, **kwargs):
+                if args and args[0] == 'git':
+                    return real_run(*args, **kwargs)
+
+            with patch.object(release, 'run', side_effect=archive_only), \
+                 patch.object(release, 'make_assets', return_value=assets):
+                release.build(build_dir, provenance)
+
+            with tarfile.open(assets / 'source.tar.gz') as archive:
+                names = set(archive.getnames())
+                self.assertIn('PRIVACY.md', names)
+                self.assertIn('PRIVACY.fr.md', names)
+                self.assertEqual(archive.extractfile('PRIVACY.md').read().replace(b'\r\n', b'\n'), b'fork privacy EN\n')
+                self.assertEqual(archive.extractfile('PRIVACY.fr.md').read().replace(b'\r\n', b'\n'), b'fork privacy FR\n')
+
+    def test_existing_revision_tags_reads_real_bare_remote_lightweight_and_annotated_tags(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            work = root / 'work'
+            bare = root / 'remote.git'
+            work.mkdir()
+
+            def git(repo, *args):
+                return subprocess.check_output(['git', '-C', str(repo), *args], text=True, stderr=subprocess.PIPE).strip()
+
+            git(work, 'init', '--initial-branch=main')
+            git(work, 'config', 'user.name', 'Test')
+            git(work, 'config', 'user.email', 'test@example.invalid')
+            git(work, 'config', 'commit.gpgsign', 'false')
+            (work / 'a.txt').write_text('rev 7\n')
+            git(work, 'add', 'a.txt')
+            git(work, 'commit', '-m', 'rev 7')
+            c7 = git(work, 'rev-parse', 'HEAD')
+            (work / 'a.txt').write_text('rev 8\n')
+            git(work, 'commit', '-am', 'rev 8')
+            c8 = git(work, 'rev-parse', 'HEAD')
+            (work / 'a.txt').write_text('rev 9\n')
+            git(work, 'commit', '-am', 'rev 9')
+            c9 = git(work, 'rev-parse', 'HEAD')
+
+            git(work, 'tag', 'v32.99-stable-slider', c7)
+            git(work, 'tag', 'v32.99-stable-slider.8', c8)
+            git(work, 'tag', '-a', 'v32.99-stable-slider.9', '-m', 'annotated hotfix', c9)
+            git(work, 'tag', 'v32.99-stable-slider.0', c7)
+            git(work, 'tag', 'v32.99-stable-slider.08', c8)
+            git(work, 'tag', 'v32.99-stable-slider.100', c9)
+            git(work, 'tag', 'v32.99-stable-slider.notes', c9)
+            git(work, 'tag', 'v32.99-beta-slider.8', c8)
+            git(root, 'clone', '--bare', str(work), str(bare))
+
+            with patch.object(release, 'remote_url', return_value=str(bare)):
+                self.assertEqual(release.existing_revision_tags('32.99s', 'stable'), {8: c8, 9: c9})
+                self.assertEqual(release.existing_revision_tags('32.99', 'beta'), {8: c8})
+                self.assertEqual(release.existing_revision_tags('33.01s', 'stable'), {})
+
+    def test_script_only_change_keeps_patch_digest_and_skips_republication(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / 'fork').mkdir()
+            (root / '.github/scripts').mkdir(parents=True)
+            for name in ('shorts.patch', 'mediaservice.patch', 'mediaservice-beta.patch', 'config.json'):
+                (root / 'fork' / name).write_text(name + '\n')
+            script = root / '.github/scripts/release.py'
+            script.write_text('# version 1\n')
+            with patch.object(release, 'ROOT', root):
+                before = release.patch_digest()
+                script.write_text('# version 2\n')
+                after = release.patch_digest()
+                self.assertEqual(before, after)
+                key = f'stable:source:{after}'
+                with patch.object(release, 'state_read', return_value=({key: {'status': 'published', 'tag': '32.99s'}}, 'sha')), \
+                     patch.object(release, 'latest', return_value='32.99s'), \
+                     patch.object(release, 'gh', return_value='source'), \
+                     patch.object(release, 'resolve_target', side_effect=AssertionError('Must not republish')), \
+                     patch.object(release, 'prepare') as prepare:
+                    release.automate(['stable'])
+                    prepare.assert_not_called()
+
     def test_release_selection_ignores_aliases_announcements_and_wrong_channel(self):
         candidates = [dict(draft=False, prerelease=False, tag_name='notification2'),
                       dict(draft=False, prerelease=True, tag_name='99.00'),

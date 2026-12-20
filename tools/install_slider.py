@@ -53,16 +53,39 @@ def read_json(url):
         raise InstallError('Métadonnées GitHub illisibles.') from error
 
 
+def release_sort_key(match):
+    return tuple(int(part) for part in match[1].split('.')), int(match[2] or 0)
+
+
 def published_release(channel):
-    candidates = [read_json(API + '/releases/latest')] if channel == 'stable' else read_json(API + '/releases?per_page=100')
-    if not isinstance(candidates, list):
-        raise InstallError('Liste de publications inconnue.')
+    pattern = re.compile(r'v(\d+(?:\.\d+)+)-' + channel + r'-slider(?:\.([1-9]\d?))?')
+    if channel == 'stable':
+        candidates = [read_json(API + '/releases/latest')]
+    else:
+        candidates = []
+        for page in range(1, 6):
+            url = API + '/releases?per_page=100' + (f'&page={page}' if page > 1 else '')
+            batch = read_json(url)
+            if not isinstance(batch, list):
+                raise InstallError('Liste de publications inconnue.')
+            candidates.extend(batch)
+            if len(batch) < 100:
+                break
+    best = None
+    best_key = None
     for item in candidates:
-        if (isinstance(item, dict) and not item.get('draft', True) and
-                item.get('prerelease') == (channel == 'beta') and
-                re.fullmatch(r'v\d+(?:\.\d+)+-' + channel + r'-slider', item.get('tag_name', ''))):
-            return item
-    raise InstallError('Aucune publication Shorts Slider trouvée pour ce canal.')
+        if not isinstance(item, dict) or item.get('draft', True) or item.get('prerelease') != (channel == 'beta'):
+            continue
+        match = pattern.fullmatch(item.get('tag_name', ''))
+        if not match:
+            continue
+        key = release_sort_key(match)
+        if best_key is None or key > best_key:
+            best = item
+            best_key = key
+    if best is None:
+        raise InstallError('Aucune publication Shorts Slider trouvée pour ce canal.')
+    return best
 
 
 def release_info(channel):
@@ -81,9 +104,11 @@ def release_info(channel):
     info = read_json(asset('build-info.json')['browser_download_url'])
     if not isinstance(info, dict):
         raise InstallError('Métadonnées de construction inconnues.')
-    match = re.fullmatch(r'(\d+(?:\.\d+)+)-slider\.\d+', info.get('version_name', ''))
+    match = re.fullmatch(r'(\d+(?:\.\d+)+)-slider\.([1-9]\d?)', info.get('version_name', ''))
+    base_tag = 'v' + match[1] + '-' + channel + '-slider' if match else ''
+    allowed_tags = (base_tag, base_tag + '.' + match[2]) if match else ()
     if (not match or info.get('channel') != channel or info.get('tag') != release['tag_name'] or
-            release['tag_name'] != 'v' + match[1] + '-' + channel + '-slider' or
+            release['tag_name'] not in allowed_tags or
             info.get('certificate_sha256') != CERTIFICATE or
             type(info.get('version_code')) is not int or not 0 < info['version_code'] < 2_100_000_000):
         raise InstallError('Identité ou version de publication incohérente.')

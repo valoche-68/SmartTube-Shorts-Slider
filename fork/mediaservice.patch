@@ -209,7 +209,7 @@ index 00000000..145db629
 +    }
 +}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
-index 19599106..b308acd3 100644
+index 19599106..99f784eb 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 @@ -14,12 +14,6 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
@@ -225,7 +225,7 @@ index 19599106..b308acd3 100644
      private val CLIENT_LIST = arrayOf(
          Pair(AppClient.TV, ProviderType.LEGACY), // Supports auth. Fixes "please sign in" bug! (the best for Premium users)
          Pair(AppClient.TV_SAMSUNG, ProviderType.LEGACY), // Supports auth. Still contains DASH formats
-@@ -38,204 +32,254 @@ internal object FormatInfoWrapper {
+@@ -38,204 +32,266 @@ internal object FormatInfoWrapper {
          //AppClient.TV_SIMPLY, // hangs?
          //AppClient.ANDROID_SDK_LESS, // doesn't require pot (hangs on Cronet!)
      )
@@ -299,60 +299,81 @@ index 19599106..b308acd3 100644
 +        fun getFormatInfo(videoId: String?, clickTrackingParams: String?): MediaItemFormatInfo? {
 +            if (videoId == null)
 +                return null
-+
+ 
+-                checkSigned()
 +            try {
 +                synchronized(lock) {
 +                    //videoId = "K04WmBtVsOs"; // the testing video: Memories of Memories
-+
+ 
+-                val formatInfo = firstPlayable(videoId, clickTrackingParams)
 +                    val cachedFormatInfo = getCachedFormatInfo(videoId)
  
--                checkSigned()
+-                mIsUnplayable = formatInfo?.isUnplayable ?: true
 +                    if (cachedFormatInfo != null) {
 +                        return cachedFormatInfo
 +                    }
  
--                val formatInfo = firstPlayable(videoId, clickTrackingParams)
+-                setCachedFormatInfo(formatInfo, clickTrackingParams)
 +                    checkSigned()
  
--                mIsUnplayable = formatInfo?.isUnplayable ?: true
-+                    val formatInfo = firstPlayable(videoId, clickTrackingParams)
- 
--                setCachedFormatInfo(formatInfo, clickTrackingParams)
-+                    mIsUnplayable = formatInfo?.isUnplayable ?: true
- 
 -                return formatInfo
-+                    setCachedFormatInfo(formatInfo, clickTrackingParams)
-+
-+                    return formatInfo
-+                }
-+            } finally {
-+                if (!isolated) ReloadPlaybackGate.reset(videoId)
-             }
+-            }
 -        } finally {
 -            ReloadPlaybackGate.reset(videoId)
-         }
+-        }
 -    }
++                    val formatInfo = firstPlayable(videoId, clickTrackingParams)
  
 -    @JvmStatic
 -    fun switchNextClient(force: Boolean) {
 -        // Try to reset pot cache for the last video
 -        if (!force && !mIsUnplayable && (mActualClient?.let { PoTokenGate.resetCache(it.first) } ?: false)) {
 -            return
-+        fun switchNextClient(force: Boolean) {
-+            // Try to reset pot cache for the last video
-+            if (!force && !mIsUnplayable && (mActualClient?.let { PoTokenGate.resetCache(it.first) } ?: false)) {
-+                return
-+            }
++                    synchronized(strategyLock) {
++                        mIsUnplayable = formatInfo?.isUnplayable ?: true
++                    }
 +
-+            // And last, try to switch the client
-+            synchronized(strategyLock) {
-+                switchNextClientInt()
-+                strategyGeneration++
++                    setCachedFormatInfo(formatInfo, clickTrackingParams)
++
++                    return formatInfo
++                }
++            } finally {
++                if (!isolated) ReloadPlaybackGate.reset(videoId)
 +            }
          }
  
 -        // And last, try to switch the client
 -        switchNextClientInt()
+-    }
++        fun switchNextClient(force: Boolean) {
++            val actualClient = synchronized(strategyLock) {
++                if (!force && !mIsUnplayable) mActualClient else null
++            }
+ 
+-    @JvmStatic
+-    fun resetClient() {
+-        resetClientInt()
+-        PoTokenGate.resetCache()
+-    }
++            // Try to reset pot cache for the last video
++            if (actualClient != null && PoTokenGate.resetCache(actualClient.first)) {
++                return
++            }
+ 
+-    @JvmStatic
+-    fun invalidateCache() {
+-        mCachedFormatInfo = null
+-    }
++            // And last, try to switch the client
++            synchronized(strategyLock) {
++                switchNextClientInt()
++                strategyGeneration++
++            }
++        }
+ 
+-    @JvmStatic
+-    fun switchNextSubtitle() {
+-        getVideoInfoService().switchNextSubtitle()
 -    }
 +        fun resetClient() {
 +            synchronized(strategyLock) {
@@ -363,68 +384,53 @@ index 19599106..b308acd3 100644
 +        }
  
 -    @JvmStatic
--    fun resetClient() {
--        resetClientInt()
--        PoTokenGate.resetCache()
+-    fun allowRestrictedVideos(allow: Boolean) {
+-        getVideoInfoService().allowRestrictedVideos(allow)
 -    }
 +        fun invalidateCache() {
 +            mCachedFormatInfo = null
 +        }
  
 -    @JvmStatic
--    fun invalidateCache() {
--        mCachedFormatInfo = null
--    }
-+        fun switchNextSubtitle() {
-+            getVideoInfoService().switchNextSubtitle()
-+        }
- 
--    @JvmStatic
--    fun switchNextSubtitle() {
--        getVideoInfoService().switchNextSubtitle()
--    }
-+        fun allowRestrictedVideos(allow: Boolean) {
-+            getVideoInfoService().allowRestrictedVideos(allow)
-+        }
- 
--    @JvmStatic
--    fun allowRestrictedVideos(allow: Boolean) {
--        getVideoInfoService().allowRestrictedVideos(allow)
--    }
-+        fun syncWithAuthInfoIfNeeded(formatInfo: MediaItemFormatInfo?) {
-+            if (formatInfo == null) {
-+                return
-+            }
- 
--    @JvmStatic
 -    fun syncWithAuthInfoIfNeeded(formatInfo: MediaItemFormatInfo?) {
 -        if (formatInfo == null) {
 -            return
--        }
-+            if (shouldBeSynced(formatInfo) && !formatInfo.isSynced()) {
-+                val videoInfo = getVideoInfoService().getAuthVideoInfo(formatInfo.getVideoId(), formatInfo.getClickTrackingParams())
-+                formatInfo.sync(YouTubeMediaItemFormatInfo.from(videoInfo))
-+            }
++        fun switchNextSubtitle() {
++            getVideoInfoService().switchNextSubtitle()
+         }
  
 -        if (shouldBeSynced(formatInfo) && !formatInfo.isSynced()) {
 -            val videoInfo = getVideoInfoService().getAuthVideoInfo(formatInfo.getVideoId(), formatInfo.getClickTrackingParams())
 -            formatInfo.sync(YouTubeMediaItemFormatInfo.from(videoInfo))
-+            if (shouldBeSynced(formatInfo)) { // still not synced
-+                throw IllegalStateException("Update history error: the format should be synced first")
-+            }
++        fun allowRestrictedVideos(allow: Boolean) {
++            getVideoInfoService().allowRestrictedVideos(allow)
          }
  
 -        if (shouldBeSynced(formatInfo)) { // still not synced
 -            throw IllegalStateException("Update history error: the format should be synced first")
-+        private fun shouldBeSynced(formatInfo: MediaItemFormatInfo): Boolean {
-+            return !formatInfo.isAuth() && !formatInfo.isUnplayable() && getSignInService().isSigned
++        fun syncWithAuthInfoIfNeeded(formatInfo: MediaItemFormatInfo?) {
++            if (formatInfo == null) {
++                return
++            }
++
++            if (shouldBeSynced(formatInfo) && !formatInfo.isSynced()) {
++                val videoInfo = getVideoInfoService().getAuthVideoInfo(formatInfo.getVideoId(), formatInfo.getClickTrackingParams())
++                formatInfo.sync(YouTubeMediaItemFormatInfo.from(videoInfo))
++            }
++
++            if (shouldBeSynced(formatInfo)) { // still not synced
++                throw IllegalStateException("Update history error: the format should be synced first")
++            }
          }
 -    }
  
 -    private fun shouldBeSynced(formatInfo: MediaItemFormatInfo): Boolean {
 -        return !formatInfo.isAuth() && !formatInfo.isUnplayable() && getSignInService().isSigned
 -    }
--
++        private fun shouldBeSynced(formatInfo: MediaItemFormatInfo): Boolean {
++            return !formatInfo.isAuth() && !formatInfo.isUnplayable() && getSignInService().isSigned
++        }
+ 
 -    private fun firstPlayable(videoId: String, clickTrackingParams: String?): MediaItemFormatInfo? {
 -        return firstInfoWith(videoId, clickTrackingParams) { !it.isUnplayable() }
 -            ?: firstInfoWith(videoId, clickTrackingParams) { it.urlFormats != null } // fallback to regular formats (480p)
@@ -616,32 +622,125 @@ index 19599106..b308acd3 100644
 -        mActualClient = client
 -        persistClient()
 +        private fun persistRecentTypeIfNeeded(client: Pair<AppClient, ProviderType>, videoInfo: MediaItemFormatInfo?) {
-+            if (videoInfo == null || videoInfo.isUnplayable() || client == mActualClient) {
++            if (videoInfo == null || videoInfo.isUnplayable()) {
 +                return
 +            }
 +
-+            mActualClient = client
-+            persistClient()
++            synchronized(strategyLock) {
++                if (client == mActualClient) {
++                    return
++                }
++
++                mActualClient = client
++                persistClient()
++            }
 +        }
      }
 -}
 \ No newline at end of file
 +}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
-index 610fbcd1..fec9dc24 100644
+index 610fbcd1..f0074492 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
-@@ -36,6 +36,10 @@ public class VideoInfoService extends VideoInfoServiceBase {
-         mVideoInfoApi = RetrofitHelper.create(VideoInfoApi.class);
-     }
+@@ -25,6 +25,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
+     private static final AppClient IOS_CLIENT = AppClient.VISIONOS;
+     private static final AppClient TV_CLIENT = AppClient.TV_DOWNGRADED;
+     private static final AppClient WEB_CLIENT = AppClient.WEB_EMBED;
++    private static final Object sSharedApiLock = new Object();
++    private static volatile VideoInfoApi sSharedVideoInfoApi;
+     private static VideoInfoService sInstance;
+     private final VideoInfoApi mVideoInfoApi;
+     private boolean mUseAuth;
+@@ -33,7 +35,26 @@ public class VideoInfoService extends VideoInfoServiceBase {
+     private boolean mIsRestrictedVideosAllowed = true;
  
-+    public static VideoInfoService createForPreparation() {
-+        return new VideoInfoService();
+     private VideoInfoService() {
+-        mVideoInfoApi = RetrofitHelper.create(VideoInfoApi.class);
++        super(true);
++        mVideoInfoApi = sharedVideoInfoApi();
 +    }
 +
++    private static VideoInfoApi sharedVideoInfoApi() {
++        VideoInfoApi api = sSharedVideoInfoApi;
++        if (api == null) {
++            synchronized (sSharedApiLock) {
++                api = sSharedVideoInfoApi;
++                if (api == null) {
++                    api = RetrofitHelper.create(VideoInfoApi.class);
++                    sSharedVideoInfoApi = api;
++                }
++            }
++        }
++        return api;
++    }
++
++    public static VideoInfoService createForPreparation() {
++        return new VideoInfoService();
+     }
+ 
      public static VideoInfoService instance() {
-         if (sInstance == null) {
-             sInstance = new VideoInfoService();
+diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/VideoInfoServiceBase.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/VideoInfoServiceBase.java
+index f998b18a..7a1b935f 100644
+--- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/VideoInfoServiceBase.java
++++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/VideoInfoServiceBase.java
+@@ -30,14 +30,54 @@ import retrofit2.Response;
+ 
+ public abstract class VideoInfoServiceBase {
+     private static final String TAG = VideoInfoServiceBase.class.getSimpleName();
++    private static final Object sSharedApisLock = new Object();
++    private static volatile DashInfoApi sSharedDashInfoApi;
++    private static volatile FileApi sSharedFileApi;
+     private final DashInfoApi mDashInfoApi;
+     private final FileApi mFileApi;
+     protected final AppService mAppService;
+ 
+     protected VideoInfoServiceBase() {
++        this(false);
++    }
++
++    protected VideoInfoServiceBase(boolean reuseSharedApis) {
+         mAppService = AppService.instance();
+-        mDashInfoApi = RetrofitHelper.create(DashInfoApi.class);
+-        mFileApi = RetrofitHelper.create(FileApi.class);
++        if (reuseSharedApis) {
++            mDashInfoApi = sharedDashInfoApi();
++            mFileApi = sharedFileApi();
++        } else {
++            mDashInfoApi = RetrofitHelper.create(DashInfoApi.class);
++            mFileApi = RetrofitHelper.create(FileApi.class);
++        }
++    }
++
++    private static DashInfoApi sharedDashInfoApi() {
++        DashInfoApi api = sSharedDashInfoApi;
++        if (api == null) {
++            synchronized (sSharedApisLock) {
++                api = sSharedDashInfoApi;
++                if (api == null) {
++                    api = RetrofitHelper.create(DashInfoApi.class);
++                    sSharedDashInfoApi = api;
++                }
++            }
++        }
++        return api;
++    }
++
++    private static FileApi sharedFileApi() {
++        FileApi api = sSharedFileApi;
++        if (api == null) {
++            synchronized (sSharedApisLock) {
++                api = sSharedFileApi;
++                if (api == null) {
++                    api = RetrofitHelper.create(FileApi.class);
++                    sSharedFileApi = api;
++                }
++            }
++        }
++        return api;
+     }
+ 
+     protected void transformFormats(VideoInfo videoInfo) {
 diff --git a/youtubeapi/src/test/java/com/liskovsoft/youtubeapi/common/models/gen/ShortsIdentityTest.kt b/youtubeapi/src/test/java/com/liskovsoft/youtubeapi/common/models/gen/ShortsIdentityTest.kt
 new file mode 100644
 index 00000000..5bfb8cf0

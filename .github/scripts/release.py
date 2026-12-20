@@ -18,14 +18,42 @@ CONFIG = json.loads((ROOT / 'fork/config.json').read_text())
 REPO = CONFIG['repository']
 UPSTREAM = CONFIG['upstream']
 ARCHES = ['armeabi-v7a', 'arm64-v8a', 'x86', 'universal']
+ROOT_FILES = ('README.md', 'README.fr.md', 'PRIVACY.md', 'PRIVACY.fr.md', 'LICENSE', '.gitignore', '.gitattributes')
+
+
+def remote_url(repository=None):
+    return f'https://github.com/{repository or REPO}.git'
+
+
+def configured_revision():
+    revision = CONFIG['revision']
+    if type(revision) is not int or not 1 <= revision < 100:
+        raise RuntimeError('Fork revision must be between 1 and 99')
+    return revision
 
 
 def public_version(upstream_tag):
     return upstream_tag.removesuffix('s') + '-slider'
 
 
-def public_tag(upstream_tag, channel):
-    return f'v{upstream_tag.removesuffix("s")}-{channel}-slider'
+def public_tag(upstream_tag, channel, revision=None):
+    base = f'v{upstream_tag.removesuffix("s")}-{channel}-slider'
+    return base if revision is None else f'{base}.{revision}'
+
+
+def release_revision(info, upstream_tag):
+    version_name = info.get('version_name')
+    prefix = upstream_tag.removesuffix('s') + '-slider.'
+    if not isinstance(version_name, str) or not version_name.startswith(prefix):
+        raise RuntimeError('Release metadata version does not match upstream tag')
+    suffix = version_name.removeprefix(prefix)
+    if not re.fullmatch(r'[1-9]\d?', suffix):
+        raise RuntimeError('Release metadata has invalid fork revision')
+    revision = int(suffix)
+    code = info.get('version_code')
+    if type(code) is not int or code <= 2449 or code >= 2_100_000_000 or code % 100 != revision:
+        raise RuntimeError('Release metadata has invalid version code')
+    return revision
 
 
 def run(*args, cwd=ROOT, capture=False):
@@ -94,11 +122,17 @@ def signing(folder):
     path.chmod(0o600)
 
 
-def prepare(channel, upstream_tag, folder):
+def prepare(channel, upstream_tag, folder, target_tag=None):
     media_patch = ROOT / 'fork' / media_patch_name(channel)
     if folder.exists(): raise RuntimeError('Build directory already exists: ' + str(folder))
+    revision = configured_revision()
+    base_tag = public_tag(upstream_tag, channel)
+    revision_tag = public_tag(upstream_tag, channel, revision)
+    target_tag = base_tag if target_tag is None else target_tag
+    if target_tag not in (base_tag, revision_tag):
+        raise RuntimeError('Unexpected release tag for channel and revision: ' + target_tag)
     run('git', 'clone', '--quiet', '--shared', '--no-checkout', ROOT, folder)
-    run('git', 'fetch', '--quiet', f'https://github.com/{UPSTREAM}.git', 'refs/tags/' + upstream_tag, cwd=folder)
+    run('git', 'fetch', '--quiet', remote_url(UPSTREAM), 'refs/tags/' + upstream_tag, cwd=folder)
     run('git', 'checkout', '--quiet', '--detach', 'FETCH_HEAD', cwd=folder)
     upstream_commit = run('git', 'rev-parse', 'HEAD', cwd=folder, capture=True)
     gradle = folder / 'smarttubetv/build.gradle'
@@ -108,12 +142,9 @@ def prepare(channel, upstream_tag, folder):
     if not match_name or not match_code: raise RuntimeError('Unknown upstream version declaration')
     version = match_name[1]
     if version != upstream_tag.removesuffix('s'): raise RuntimeError('Upstream tag and source version disagree')
-    revision = CONFIG['revision']
-    if not 1 <= revision < 100: raise RuntimeError('Fork revision must be between 1 and 99')
     version_code = int(match_code[1]) * 100 + revision
     if version_code <= 2449 or version_code >= 2_100_000_000: raise RuntimeError('Invalid upgrade version code')
     version_name = version + '-slider.' + str(revision)
-    target_tag = public_tag(upstream_tag, channel)
     run('git', 'submodule', 'update', '--init', '--recursive', cwd=folder)
     # Check application cleanly; a source change needs review, never a forced merge.
     run('git', 'apply', '--check', ROOT / 'fork/shorts.patch', cwd=folder)
@@ -141,7 +172,7 @@ def prepare(channel, upstream_tag, folder):
         target = folder / name
         if target.exists(): shutil.rmtree(target)
         shutil.copytree(ROOT / name, target, ignore=shutil.ignore_patterns('__pycache__'))
-    for name in ['README.md', 'README.fr.md', 'LICENSE', '.gitignore', '.gitattributes']:
+    for name in ROOT_FILES:
         shutil.copy2(ROOT / name, folder / name)
     (folder / 'fork').mkdir(exist_ok=True)
     for name in ['config.json', 'shorts.patch', *media_patch_names(), 'apply_media_patch.py']:
@@ -149,7 +180,7 @@ def prepare(channel, upstream_tag, folder):
     (folder / 'fork/build.json').write_text(json.dumps(provenance, indent=2) + '\n')
     run('git', 'config', 'user.name', 'SmartTube Shorts Slider build', cwd=folder)
     run('git', 'config', 'user.email', '69769543+valoche-68@users.noreply.github.com', cwd=folder)
-    run('git', 'add', '-A', '--', 'build.gradle', 'common', 'smarttubetv', '.github', '.githooks', 'tools', 'docs', 'README.md', 'README.fr.md', 'LICENSE', '.gitignore', '.gitattributes', cwd=folder)
+    run('git', 'add', '-A', '--', 'build.gradle', 'common', 'smarttubetv', '.github', '.githooks', 'tools', 'docs', *ROOT_FILES, cwd=folder)
     run('git', 'add', '-f', '--', 'fork', cwd=folder)
     run('git', 'commit', '--quiet', '-m', f'Build {target_tag} from {upstream_tag}', cwd=folder)
     provenance['source_commit'] = run('git', 'rev-parse', 'HEAD', cwd=folder, capture=True)
@@ -158,22 +189,47 @@ def prepare(channel, upstream_tag, folder):
 
 
 def existing_tag_commit(tag):
-    remote = f'https://github.com/{REPO}.git'
     reference = 'refs/tags/' + tag
-    result = subprocess.run(['git', 'ls-remote', remote, reference, reference + '^{}'],
+    result = subprocess.run(['git', 'ls-remote', remote_url(), reference, reference + '^{}'],
                             capture_output=True, text=True, check=True)
     references = dict(line.split()[::-1] for line in result.stdout.splitlines())
     return references.get(reference + '^{}', references.get(reference))
 
 
+def existing_revision_tags(upstream_tag, channel):
+    base = public_tag(upstream_tag, channel)
+    prefix = 'refs/tags/' + base + '.'
+    result = subprocess.run(['git', 'ls-remote', '--tags', remote_url(), prefix + '*'],
+                            capture_output=True, text=True, check=True)
+    revisions = {}
+    for line in result.stdout.splitlines():
+        commit, ref = line.split()
+        peeled = ref.endswith('^{}')
+        name = ref[:-3] if peeled else ref
+        if not name.startswith(prefix):
+            continue
+        suffix = name.removeprefix(prefix)
+        if re.fullmatch(r'[1-9]\d?', suffix):
+            rev = int(suffix)
+            if peeled or rev not in revisions:
+                revisions[rev] = commit
+    return revisions
+
+
+def tag_build_info(tag, commit=None):
+    data = api(f'repos/{REPO}/contents/fork/build.json?ref={commit or tag}')
+    return json.loads(base64.b64decode(data['content']))
+
+
 def validate_recovery_provenance(info, channel, upstream_tag, upstream_commit, target):
+    revision = configured_revision()
     expected = {'channel': channel, 'upstream_tag': upstream_tag, 'upstream_commit': upstream_commit,
                 'tag': target, 'patch_sha256': patch_digest(),
-                'version_name': upstream_tag.removesuffix('s') + '-slider.' + str(CONFIG['revision'])}
+                'version_name': upstream_tag.removesuffix('s') + '-slider.' + str(revision)}
     if any(info.get(key) != value for key, value in expected.items()):
         raise RuntimeError('Existing tag or retained build has different sources; refusing recovery')
     code = info.get('version_code', 0)
-    if not isinstance(code, int) or code <= 2449 or code >= 2_100_000_000 or code % 100 != CONFIG['revision']:
+    if type(code) is not int or code <= 2449 or code >= 2_100_000_000 or code % 100 != revision:
         raise RuntimeError('Existing tag has invalid recovery version metadata')
 
 
@@ -186,14 +242,14 @@ def recover_from_tag(channel, upstream_tag, upstream_commit, target, folder):
     if folder.exists():
         raise RuntimeError('An incomplete local build exists; preserve it for inspection before tag recovery')
     run('git', 'clone', '--quiet', '--shared', '--no-checkout', ROOT, folder)
-    run('git', 'fetch', '--quiet', f'https://github.com/{REPO}.git', 'refs/tags/' + target, cwd=folder)
+    run('git', 'fetch', '--quiet', remote_url(), 'refs/tags/' + target, cwd=folder)
     run('git', 'checkout', '--quiet', '--detach', 'FETCH_HEAD', cwd=folder)
     checked_out = run('git', 'rev-parse', 'HEAD', cwd=folder, capture=True)
     if checked_out != commit:
         raise RuntimeError('Source tag changed during recovery; refusing to rebuild it')
     info = json.loads((folder / 'fork/build.json').read_text())
     # Public tags may be renamed while retaining the exact already-built source commit.
-    if info.get('tag') == target + '.' + str(CONFIG['revision']):
+    if target == public_tag(upstream_tag, channel) and info.get('tag') == public_tag(upstream_tag, channel, configured_revision()):
         info['tag'] = target
     validate_recovery_provenance(info, channel, upstream_tag, upstream_commit, target)
     parent = run('git', 'rev-parse', 'HEAD^', cwd=folder, capture=True)
@@ -359,8 +415,7 @@ def verify_remote_assets(tag, assets, *, require_complete=True):
 def publish(folder, provenance, assets):
     tag = provenance['tag']
     # The immutable tag must point at exactly the source that produced the validated APKs.
-    remote = f'https://github.com/{REPO}.git'
-    run('git', 'push', remote, provenance['source_commit'] + ':refs/tags/' + tag, cwd=folder)
+    run('git', 'push', remote_url(), provenance['source_commit'] + ':refs/tags/' + tag, cwd=folder)
     existing = existing_release(tag)
     if existing is None:
         args = ['release', 'create', tag, '--repo', REPO, '--verify-tag', '--draft', '--title',
@@ -438,6 +493,134 @@ def existing_release(tag):
     return json.loads(result.stdout)
 
 
+def is_scheduled_run(retry):
+    return not retry and os.environ.get('GITHUB_EVENT_NAME') == 'schedule'
+
+
+def has_published_state(state, channel, upstream_commit, published_digest, upstream_tag, target):
+    if not isinstance(published_digest, str) or not published_digest:
+        return False
+    entry = state.get(f'{channel}:{upstream_commit}:{published_digest}')
+    if not isinstance(entry, dict) or entry.get('status') != 'published':
+        return False
+    return entry.get('tag') in (upstream_tag, target)
+
+
+def resolve_target(channel, upstream_tag, upstream_commit, folder):
+    """Select the immutable target tag for this release without replacing existing tags."""
+    revision = configured_revision()
+    base_tag = public_tag(upstream_tag, channel)
+    hotfix_tag = public_tag(upstream_tag, channel, revision)
+    revisions = existing_revision_tags(upstream_tag, channel)
+    if any(existing_rev > revision for existing_rev in revisions):
+        raise RuntimeError(f'Higher fork revision already exists for {base_tag}: revision {max(revisions)}')
+
+    base_existing = existing_release(base_tag)
+    if base_existing is not None:
+        if base_existing['isDraft']:
+            info_path = folder / 'release_assets/build-info.json'
+            if info_path.exists():
+                local_info = json.loads(info_path.read_text())
+                if (local_info.get('tag') == base_tag and
+                        local_info.get('version_name') == upstream_tag.removesuffix('s') + '-slider.' + str(revision)):
+                    return base_tag, base_existing, None
+            commit = existing_tag_commit(base_tag)
+            if commit is None:
+                raise RuntimeError('Draft recovery requires its existing immutable source tag')
+            base_info = tag_build_info(base_tag, commit)
+            if base_info.get('channel') != channel or base_info.get('upstream_tag') != upstream_tag:
+                raise RuntimeError('Existing tag metadata does not match channel or upstream tag')
+            base_rev = release_revision(base_info, upstream_tag)
+            if revision < base_rev:
+                raise RuntimeError(f'Configured fork revision {revision} is lower than existing revision {base_rev}')
+            if revision > base_rev:
+                if base_info.get('upstream_commit') != upstream_commit:
+                    raise RuntimeError('Existing tag has a different upstream commit')
+                return hotfix_tag, existing_release(hotfix_tag), None
+            return base_tag, base_existing, None
+
+        # Base tag is already published; never replace its binaries.
+        temp = tempfile.TemporaryDirectory()
+        try:
+            gh('release', 'download', base_tag, '--repo', REPO, '--dir', temp.name, '--pattern', '*.json')
+            base_info = json.loads((Path(temp.name) / 'build-info.json').read_text())
+            if base_info.get('channel') != channel or base_info.get('upstream_tag') != upstream_tag:
+                raise RuntimeError('Published tag metadata does not match channel or upstream tag')
+            if base_info.get('certificate_sha256') != CONFIG['certificate_sha256']:
+                raise RuntimeError('Published tag signing certificate mismatch')
+            if base_info.get('upstream_commit') != upstream_commit:
+                raise RuntimeError('Published tag has a different upstream commit')
+            base_rev = release_revision(base_info, upstream_tag)
+            if revision < base_rev:
+                raise RuntimeError(f'Configured fork revision {revision} is lower than published revision {base_rev}')
+            if revision == base_rev:
+                return base_tag, base_existing, (temp, base_info)
+        except BaseException:
+            temp.cleanup()
+            raise
+        temp.cleanup()
+        return hotfix_tag, existing_release(hotfix_tag), None
+
+    base_commit = existing_tag_commit(base_tag)
+    if base_commit is not None:
+        base_info = tag_build_info(base_tag, base_commit)
+        if base_info.get('channel') != channel or base_info.get('upstream_tag') != upstream_tag:
+            raise RuntimeError('Existing tag metadata does not match channel or upstream tag')
+        base_rev = release_revision(base_info, upstream_tag)
+        if revision < base_rev:
+            raise RuntimeError(f'Configured fork revision {revision} is lower than existing revision {base_rev}')
+        if revision > base_rev:
+            if base_info.get('upstream_commit') != upstream_commit:
+                raise RuntimeError('Existing tag has a different upstream commit')
+            return hotfix_tag, existing_release(hotfix_tag), None
+        return base_tag, None, None
+
+    if revisions:
+        return hotfix_tag, existing_release(hotfix_tag), None
+    return base_tag, None, None
+
+
+def reconcile_published_release(target, channel, upstream_tag, upstream_commit, state, retry=False, downloaded=None):
+    revision = configured_revision()
+    allowed_tags = (target, public_tag(upstream_tag, channel, revision)) if target == public_tag(upstream_tag, channel) else (target,)
+
+    def verify_and_commit(directory, info):
+        if info.get('channel') != channel or info.get('upstream_tag') != upstream_tag:
+            raise RuntimeError('Published tag metadata does not match channel or upstream tag')
+        if info.get('tag') not in allowed_tags:
+            raise RuntimeError('Published tag metadata does not match release tag')
+        if info.get('certificate_sha256') != CONFIG['certificate_sha256']:
+            raise RuntimeError('Published tag signing certificate mismatch')
+        if info.get('upstream_commit') != upstream_commit:
+            raise RuntimeError('Published tag has a different upstream commit')
+        if release_revision(info, upstream_tag) != revision:
+            raise RuntimeError('Published tag has inconsistent fork revision')
+        published_digest = info.get('patch_sha256')
+        if not isinstance(published_digest, str) or not published_digest:
+            raise RuntimeError('Published tag metadata is missing patch digest')
+        if published_digest != patch_digest():
+            if is_scheduled_run(retry) and has_published_state(state, channel, upstream_commit, published_digest, upstream_tag, target):
+                print(
+                    f'{channel}: {target} ({info["version_name"]}) is already published for {upstream_tag}; '
+                    'ignoring updated patches on scheduled run while fork revision is unchanged.'
+                )
+                return False
+            raise RuntimeError('Published tag has different sources; increment fork revision')
+        commit_metadata(directory, channel)
+        return True
+
+    if downloaded is not None:
+        temp_dir, info = downloaded
+        try:
+            return verify_and_commit(Path(temp_dir.name), info)
+        finally:
+            temp_dir.cleanup()
+    with tempfile.TemporaryDirectory() as temp:
+        gh('release', 'download', target, '--repo', REPO, '--dir', temp, '--pattern', '*.json')
+        info = json.loads((Path(temp) / 'build-info.json').read_text())
+        return verify_and_commit(Path(temp), info)
+
+
 def automate(channels, retry=False):
     state, sha = state_read()
     failed = False
@@ -450,42 +633,45 @@ def automate(channels, retry=False):
             continue
         folder = ROOT / 'release-build' / channel
         try:
-            target = public_tag(tag, channel)
-            existing = existing_release(target)
-            if existing:
-                # Never silently replace an already published binary.
-                if existing['isDraft']:
-                    assets = folder / 'release_assets'
-                    info_path = assets / 'build-info.json'
-                    if info_path.exists():
-                        info = json.loads(info_path.read_text())
-                        validate_recovery_provenance(info, channel, tag, source, target)
-                        for record, arch in zip(info['apks'], ARCHES):
-                            verified = verify_apk(assets / record['file'], info, arch)
-                            if verified != record:
-                                raise RuntimeError('Retained draft APK differs from its validation record')
-                        if len(info['apks']) != len(ARCHES):
-                            raise RuntimeError('Retained draft build does not contain all four architectures')
+            target, existing, published_download = resolve_target(channel, tag, source, folder)
+            try:
+                if existing:
+                    # Never silently replace an already published binary.
+                    if existing['isDraft']:
+                        assets = folder / 'release_assets'
+                        info_path = assets / 'build-info.json'
+                        if info_path.exists():
+                            info = json.loads(info_path.read_text())
+                            validate_recovery_provenance(info, channel, tag, source, target)
+                            for record, arch in zip(info['apks'], ARCHES):
+                                verified = verify_apk(assets / record['file'], info, arch)
+                                if verified != record:
+                                    raise RuntimeError('Retained draft APK differs from its validation record')
+                            if len(info['apks']) != len(ARCHES):
+                                raise RuntimeError('Retained draft build does not contain all four architectures')
+                        else:
+                            info = recover_from_tag(channel, tag, source, target, folder)
+                            assets = build(folder, info)
+                        publish(folder, info, assets)
+                        status = 'published'
                     else:
+                        reconciled = reconcile_published_release(
+                            target, channel, tag, source, state, retry=retry, downloaded=published_download
+                        )
+                        published_download = None
+                        status = 'published' if reconciled else 'skipped'
+                else:
+                    if existing_tag_commit(target) is not None:
                         info = recover_from_tag(channel, tag, source, target, folder)
-                        assets = build(folder, info)
+                    else:
+                        if folder.exists(): shutil.rmtree(folder)
+                        info = prepare(channel, tag, folder, target_tag=target)
+                    assets = build(folder, info)
                     publish(folder, info, assets)
-                else:
-                    with tempfile.TemporaryDirectory() as temp:
-                        gh('release', 'download', target, '--repo', REPO, '--dir', temp, '--pattern', '*.json')
-                        info = json.loads((Path(temp) / 'build-info.json').read_text())
-                        if info['patch_sha256'] != patch_digest() or info['upstream_commit'] != source:
-                            raise RuntimeError('Published tag has different sources; increment fork revision')
-                        commit_metadata(Path(temp), channel)
-            else:
-                if existing_tag_commit(target) is not None:
-                    info = recover_from_tag(channel, tag, source, target, folder)
-                else:
-                    if folder.exists(): shutil.rmtree(folder)
-                    info = prepare(channel, tag, folder)
-                assets = build(folder, info)
-                publish(folder, info, assets)
-            status = 'published'
+                    status = 'published'
+            finally:
+                if published_download is not None:
+                    published_download[0].cleanup()
         except (subprocess.CalledProcessError, RuntimeError, OSError, KeyError, ValueError) as error:
             print(f'{channel} failed: {error}', file=sys.stderr)
             status = 'failed'
@@ -493,6 +679,8 @@ def automate(channels, retry=False):
         finally:
             for name in ['keystore.properties', 'release-key.jks']:
                 (folder / name).unlink(missing_ok=True)
+        if status == 'skipped':
+            continue
         state[key] = {'status': status, 'tag': tag, 'run_id': os.environ.get('GITHUB_RUN_ID', 'local')}
         state_write(state, sha)
         state, sha = state_read()

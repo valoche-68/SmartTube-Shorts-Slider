@@ -1453,13 +1453,14 @@ index 000000000..e64905865
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
 new file mode 100644
-index 000000000..b4f6ac2d8
+index 000000000..88fcd92a6
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
-@@ -0,0 +1,226 @@
+@@ -0,0 +1,339 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
++import com.liskovsoft.youtubeapi.videoinfo.VideoInfoServiceBase;
 +import com.liskovsoft.youtubeapi.service.internal.FormatInfoWrapper;
 +import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 +
@@ -1476,6 +1477,7 @@ index 000000000..b4f6ac2d8
 +import java.lang.reflect.Proxy;
 +import java.util.ArrayList;
 +import java.util.Arrays;
++import java.util.Collections;
 +import java.util.List;
 +import java.util.concurrent.CountDownLatch;
 +import java.util.concurrent.TimeUnit;
@@ -1627,6 +1629,117 @@ index 000000000..b4f6ac2d8
 +            foreground.join(5000);
 +            contextField(activeContext, "mCachedFormatInfo", old);
 +        }
++    }
++
++    @Test public void preparationReusesRetrofitProxiesWithoutSharingMutableState() throws Exception {
++        VideoInfoService singleton = VideoInfoService.instance();
++        VideoInfoService first = VideoInfoService.createForPreparation();
++        VideoInfoService second = VideoInfoService.createForPreparation();
++        assertNotSame(singleton, first);
++        assertNotSame(first, second);
++
++        Field videoApiField = VideoInfoService.class.getDeclaredField("mVideoInfoApi");
++        Field dashApiField = VideoInfoServiceBase.class.getDeclaredField("mDashInfoApi");
++        Field fileApiField = VideoInfoServiceBase.class.getDeclaredField("mFileApi");
++        videoApiField.setAccessible(true);
++        dashApiField.setAccessible(true);
++        fileApiField.setAccessible(true);
++
++        Object sharedVideoApi = videoApiField.get(singleton);
++        Object sharedDashApi = dashApiField.get(singleton);
++        Object sharedFileApi = fileApiField.get(singleton);
++        assertNotNull(sharedVideoApi);
++        assertNotNull(sharedDashApi);
++        assertNotNull(sharedFileApi);
++        assertSame(sharedVideoApi, videoApiField.get(first));
++        assertSame(sharedVideoApi, videoApiField.get(second));
++        assertSame(sharedDashApi, dashApiField.get(first));
++        assertSame(sharedDashApi, dashApiField.get(second));
++        assertSame(sharedFileApi, fileApiField.get(first));
++        assertSame(sharedFileApi, fileApiField.get(second));
++
++        Field useAuthField = VideoInfoService.class.getDeclaredField("mUseAuth");
++        Field attemptsField = VideoInfoService.class.getDeclaredField("mTranslationLanguagesAttempts");
++        Field langsField = VideoInfoService.class.getDeclaredField("mCachedTranslationLanguages");
++        Field restrictedField = VideoInfoService.class.getDeclaredField("mIsRestrictedVideosAllowed");
++        useAuthField.setAccessible(true);
++        attemptsField.setAccessible(true);
++        langsField.setAccessible(true);
++        restrictedField.setAccessible(true);
++
++        first.allowRestrictedVideos(false);
++        useAuthField.setBoolean(first, true);
++        attemptsField.setInt(first, 2);
++        langsField.set(first, Collections.emptyList());
++
++        assertFalse(restrictedField.getBoolean(first));
++        assertTrue(restrictedField.getBoolean(second));
++        assertTrue(restrictedField.getBoolean(singleton));
++        assertFalse(useAuthField.getBoolean(second));
++        assertEquals(0, attemptsField.getInt(second));
++        assertNull(langsField.get(second));
++
++        VideoInfoService[] concurrent = new VideoInfoService[4];
++        AtomicReference<Throwable> failure = new AtomicReference<>();
++        CountDownLatch start = new CountDownLatch(1);
++        Thread[] threads = new Thread[concurrent.length];
++        for (int i = 0; i < concurrent.length; i++) {
++            final int index = i;
++            threads[i] = new Thread(() -> {
++                try {
++                    assertTrue(start.await(5, TimeUnit.SECONDS));
++                    concurrent[index] = VideoInfoService.createForPreparation();
++                } catch (Throwable error) { failure.compareAndSet(null, error); }
++            });
++            threads[i].start();
++        }
++        start.countDown();
++        for (Thread thread : threads) thread.join(5000);
++        assertNull(failure.get());
++        for (VideoInfoService service : concurrent) {
++            assertNotNull(service);
++            assertNotSame(first, service);
++            assertSame(sharedVideoApi, videoApiField.get(service));
++            assertSame(sharedDashApi, dashApiField.get(service));
++            assertSame(sharedFileApi, fileApiField.get(service));
++        }
++    }
++
++    @Test public void actualClientUpdatesSerializeWithStrategyLock() throws Exception {
++        CountDownLatch requestDone = new CountDownLatch(1);
++        MediaItemFormatInfo playable = format("next", false);
++        FakeContext isolated = new FakeContext(playable, null) {
++            @Override protected MediaItemFormatInfo requestLegacyFormatInfo(AppClient client, String id, String tracking) {
++                requestDone.countDown();
++                return super.requestLegacyFormatInfo(client, id, tracking);
++            }
++        };
++        Object strategyLock = contextField(isolated, "strategyLock");
++        AtomicReference<Throwable> failure = new AtomicReference<>();
++        Thread worker = new Thread(() -> {
++            try { assertSame(playable, isolated.getFormatInfo("next", null)); }
++            catch (Throwable error) { failure.set(error); }
++        });
++        synchronized (strategyLock) {
++            worker.start();
++            assertTrue(requestDone.await(5, TimeUnit.SECONDS));
++            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
++            while (worker.isAlive() && worker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
++                Thread.yield();
++            }
++            assertEquals("mActualClient update must wait for strategyLock", Thread.State.BLOCKED, worker.getState());
++            assertNull(contextField(isolated, "mActualClient"));
++        }
++        worker.join(5000);
++        assertFalse(worker.isAlive());
++        assertNull(failure.get());
++        kotlin.Pair<?, ?> actual = (kotlin.Pair<?, ?>) contextField(isolated, "mActualClient");
++        assertNotNull(actual);
++        assertEquals(AppClient.TV, actual.getFirst());
++        isolated.switchNextClient(true);
++        assertNotEquals(AppClient.TV, isolated.getActualClient());
++        isolated.resetClient();
++        assertEquals(AppClient.TV, isolated.getActualClient());
 +    }
 +
 +    private static class FakeContext extends FormatInfoWrapper.LookupContext {

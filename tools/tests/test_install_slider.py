@@ -16,13 +16,13 @@ PAYLOAD = b'synthetic signed APK bytes for installer tests'
 DIGEST = hashlib.sha256(PAYLOAD).hexdigest()
 
 
-def fixture(channel='stable'):
-    tag = 'v32.68-' + channel + '-slider'
-    info = dict(channel=channel, tag=tag, version_name='32.68-slider.4', version_code=245804,
+def fixture(channel='stable', tag_revision=None, revision=4, version='32.68', base_code=2458):
+    tag = f'v{version}-{channel}-slider' + (f'.{tag_revision}' if tag_revision is not None else '')
+    info = dict(channel=channel, tag=tag, version_name=f'{version}-slider.{revision}', version_code=base_code * 100 + revision,
                 certificate_sha256=installer.CERTIFICATE, apks=[])
     assets = []
     for name in ['build-info.json', 'SHA256SUMS'] + [
-            f'SmartTube_Shorts_Slider_{channel}_32.68-slider_{arch}.apk' for arch in (*installer.ARCHES, 'universal')]:
+            f'SmartTube_Shorts_Slider_{channel}_{version}-slider_{arch}.apk' for arch in (*installer.ARCHES, 'universal')]:
         assets.append(dict(name=name, size=len(PAYLOAD), browser_download_url=
                            'https://github.com/' + installer.REPOSITORY + '/releases/download/' + tag + '/' + name))
     for arch, asset in zip((*installer.ARCHES, 'universal'), assets[2:]):
@@ -159,6 +159,77 @@ class ReleaseValidationTest(unittest.TestCase):
         for channel in ('stable', 'beta'):
             info, release, sums = fixture(channel)
             self.assertEqual(self.validate(info, release, sums, channel)[0], info)
+
+    def test_stable_and_beta_accept_hotfix_revision_tags_matching_version_name(self):
+        for channel in ('stable', 'beta'):
+            info, release, sums = fixture(channel, tag_revision=8, revision=8)
+            with self.subTest(channel=channel):
+                self.assertEqual(self.validate(info, release, sums, channel)[0], info)
+        beta_hotfix_info, beta_hotfix_release, beta_hotfix_sums = fixture('beta', tag_revision=8, revision=8)
+        _, beta_base_release, _ = fixture('beta', revision=7)
+        beta_rev9_info, beta_rev9_release, _ = fixture('beta', tag_revision=9, revision=9)
+        beta_rev10_info, beta_rev10_release, beta_rev10_sums = fixture('beta', tag_revision=10, revision=10)
+        beta_next_info, beta_next_release, beta_next_sums = fixture('beta', revision=10, version='32.69', base_code=2459)
+
+        # Highest hotfix revision wins regardless of GitHub list ordering (and numeric 10 > 9 > 8 > base).
+        def fake_unordered_beta(url):
+            if url.endswith('/build-info.json'):
+                return beta_rev10_info
+            return [
+                dict(beta_rev10_release, draft=True),
+                dict(beta_rev10_release, prerelease=False),
+                beta_base_release,
+                beta_hotfix_release,
+                beta_rev10_release,
+                beta_rev9_release,
+            ]
+        with patch.object(installer, 'read_json', side_effect=fake_unordered_beta), \
+             patch.object(installer, 'read_bytes', return_value=beta_rev10_sums):
+            self.assertEqual(installer.release_info('beta')[0], beta_rev10_info)
+
+        # A newer upstream version (clean base tag) supersedes an older version's hotfix tag.
+        def fake_newer_base_beta(url):
+            if url.endswith('/build-info.json'):
+                return beta_next_info
+            return [beta_rev10_release, beta_next_release, beta_base_release]
+        with patch.object(installer, 'read_json', side_effect=fake_newer_base_beta), \
+             patch.object(installer, 'read_bytes', return_value=beta_next_sums):
+            self.assertEqual(installer.release_info('beta')[0], beta_next_info)
+
+        # Pagination fetches page 2 when page 1 is full (100 releases) and picks the highest revision across pages.
+        page1 = [dict(tag_name=f'other-{i}', draft=False, prerelease=False) for i in range(99)] + [beta_hotfix_release]
+        page2 = [beta_rev9_release]
+        urls_seen = []
+        def fake_paged_beta(url):
+            urls_seen.append(url)
+            if url.endswith('/build-info.json'):
+                return beta_rev9_info
+            return page2 if '&page=2' in url else page1
+        with patch.object(installer, 'read_json', side_effect=fake_paged_beta), \
+             patch.object(installer, 'read_bytes', return_value=beta_hotfix_sums):
+            self.assertEqual(installer.release_info('beta')[0], beta_rev9_info)
+        self.assertTrue(any('&page=2' in url for url in urls_seen))
+
+    def test_hotfix_tag_with_mismatched_or_invalid_revision_is_rejected(self):
+        for tag_revision in (9, 0, '08', 100):
+            info, release, sums = fixture('stable', tag_revision=tag_revision, revision=8)
+            with self.subTest(tag_revision=tag_revision), self.assertRaises(installer.InstallError):
+                self.validate(info, release, sums, 'stable')
+
+    def test_hotfix_upgrades_existing_same_base_revision_in_place(self):
+        info, release, sums = fixture('stable', tag_revision=8, revision=8)
+        adb = FakeAdb(installed(245807, '32.68-slider.7'))
+        adb.after = installed(245808, '32.68-slider.8')
+        def fake_json(url):
+            return info if url.endswith('/build-info.json') else release
+        with patch.object(installer, 'Adb', return_value=adb), \
+             patch.object(installer, 'read_json', side_effect=fake_json), \
+             patch.object(installer, 'read_bytes', return_value=sums), \
+             patch.object(installer, 'open_url', side_effect=lambda url: io.BytesIO(PAYLOAD)):
+            self.assertEqual(installer.main(['--yes']), 0)
+        self.assertTrue(adb.did_install)
+        self.assertEqual(len(adb.commands), 1)
+        self.assertEqual(adb.commands[0][:2], ('install', '-r'))
 
     def test_foreign_url_wrong_certificate_wrong_abi_and_hashes_are_rejected(self):
         for defect in ('url', 'certificate', 'arch', 'hash', 'missing', 'duplicate', 'version'):
