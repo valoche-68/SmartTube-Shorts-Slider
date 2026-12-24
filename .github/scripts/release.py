@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build verified releases from exact upstream tags plus reviewed patches. Never merge master."""
+"""Build verified stable releases from exact upstream tags plus reviewed patches. Never merge master."""
 import argparse
 import base64
 import hashlib
@@ -17,8 +17,81 @@ ROOT = Path(__file__).resolve().parents[2]
 CONFIG = json.loads((ROOT / 'fork/config.json').read_text())
 REPO = CONFIG['repository']
 UPSTREAM = CONFIG['upstream']
+STABLE_CHANNEL = 'stable'
+STABLE_UPSTREAM_TAG_RE = re.compile(r'[0-9]+(?:\.[0-9]+)+s')
+REVISION_SUFFIX_RE = re.compile(r'[1-9][0-9]?')
 ARCHES = ['armeabi-v7a', 'arm64-v8a', 'x86', 'universal']
 ROOT_FILES = ('README.md', 'README.fr.md', 'PRIVACY.md', 'PRIVACY.fr.md', 'LICENSE', '.gitignore', '.gitattributes')
+
+
+def validate_channel(channel=STABLE_CHANNEL):
+    if channel == STABLE_CHANNEL:
+        return channel
+    if channel in ('beta', 'all'):
+        raise RuntimeError(f'Unsupported release channel: {channel} (only stable is supported)')
+    label = channel if isinstance(channel, str) else repr(channel)
+    raise RuntimeError(f'Unknown release channel: {label} (only stable is supported)')
+
+
+def validate_upstream_tag(upstream_tag):
+    if not isinstance(upstream_tag, str) or not STABLE_UPSTREAM_TAG_RE.fullmatch(upstream_tag):
+        raise RuntimeError(f'Unsupported non-stable upstream tag: {upstream_tag!r}')
+    return upstream_tag
+
+
+def validate_public_tag(tag, upstream_tag, channel=STABLE_CHANNEL, revision=None):
+    channel = validate_channel(channel)
+    upstream_tag = validate_upstream_tag(upstream_tag)
+    base_tag = public_tag(upstream_tag, channel)
+    if revision is not None:
+        if tag not in (base_tag, public_tag(upstream_tag, channel, revision)):
+            raise RuntimeError('Unexpected release tag for channel and revision: ' + str(tag))
+        return tag
+    if isinstance(tag, str) and (
+        tag == base_tag
+        or (tag.startswith(base_tag + '.') and REVISION_SUFFIX_RE.fullmatch(tag.removeprefix(base_tag + '.')))
+    ):
+        return tag
+    raise RuntimeError('Unexpected release tag for channel and upstream tag: ' + str(tag))
+
+
+def require_json_object(data, label):
+    if not isinstance(data, dict):
+        raise RuntimeError(f'Invalid {label}: expected a JSON object')
+    return data
+
+
+def read_json_object(path, label=None):
+    return require_json_object(json.loads(Path(path).read_text()), label or Path(path).name)
+
+
+def _is_forbidden_beta_asset(name):
+    lower = name.lower()
+    return lower in ('smarttube_beta.json', 'smarttube_beta2.json', 'mediaservice-beta.patch') or '_beta_' in lower
+
+
+def _validate_local_assets(assets):
+    assets = Path(assets)
+    entries = list(assets.iterdir())
+    expected = {path.name: path for path in entries if path.is_file()}
+    if not expected or len(expected) != len(entries):
+        raise RuntimeError('Release assets must contain only the expected files')
+    for name in expected:
+        if _is_forbidden_beta_asset(name):
+            raise RuntimeError('Forbidden beta asset in release assets: ' + name)
+    return expected
+
+
+def normalize_channels(channels=None):
+    if channels is None:
+        return [STABLE_CHANNEL]
+    if isinstance(channels, str):
+        return [validate_channel(channels)]
+    items = list(channels)
+    if not items:
+        raise RuntimeError('At least one release channel is required (only stable is supported)')
+    validated = [validate_channel(channel) for channel in items]
+    return list(dict.fromkeys(validated))
 
 
 def remote_url(repository=None):
@@ -33,21 +106,30 @@ def configured_revision():
 
 
 def public_version(upstream_tag):
+    validate_upstream_tag(upstream_tag)
     return upstream_tag.removesuffix('s') + '-slider'
 
 
-def public_tag(upstream_tag, channel, revision=None):
+def public_tag(upstream_tag, channel=STABLE_CHANNEL, revision=None):
+    channel = validate_channel(channel)
+    upstream_tag = validate_upstream_tag(upstream_tag)
     base = f'v{upstream_tag.removesuffix("s")}-{channel}-slider'
-    return base if revision is None else f'{base}.{revision}'
+    if revision is None:
+        return base
+    if type(revision) is not int or not 1 <= revision < 100:
+        raise RuntimeError('Fork revision must be between 1 and 99')
+    return f'{base}.{revision}'
 
 
 def release_revision(info, upstream_tag):
+    info = require_json_object(info, 'release metadata')
+    upstream_tag = validate_upstream_tag(upstream_tag)
     version_name = info.get('version_name')
     prefix = upstream_tag.removesuffix('s') + '-slider.'
     if not isinstance(version_name, str) or not version_name.startswith(prefix):
         raise RuntimeError('Release metadata version does not match upstream tag')
     suffix = version_name.removeprefix(prefix)
-    if not re.fullmatch(r'[1-9]\d?', suffix):
+    if not REVISION_SUFFIX_RE.fullmatch(suffix):
         raise RuntimeError('Release metadata has invalid fork revision')
     revision = int(suffix)
     code = info.get('version_code')
@@ -73,17 +155,13 @@ def digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def media_patch_name(channel):
-    if channel not in ('stable', 'beta'):
-        raise RuntimeError('Unknown release channel: ' + channel)
-    return 'mediaservice-beta.patch' if channel == 'beta' and CONFIG.get('media_beta_base_commit') else 'mediaservice.patch'
+def media_patch_name(channel=STABLE_CHANNEL):
+    validate_channel(channel)
+    return 'mediaservice.patch'
 
 
 def media_patch_names():
-    names = ['mediaservice.patch']
-    if CONFIG.get('media_beta_base_commit'):
-        names.append('mediaservice-beta.patch')
-    return names
+    return ['mediaservice.patch']
 
 
 def patch_digest():
@@ -91,14 +169,17 @@ def patch_digest():
     return hashlib.sha256(b''.join((ROOT / 'fork' / name).read_bytes() for name in names)).hexdigest()
 
 
-def latest(channel):
-    # Ignore informational releases, moving aliases, drafts and prereleases of the wrong channel.
+def latest(channel=STABLE_CHANNEL):
+    channel = validate_channel(channel)
+    # Ignore informational releases, moving aliases, drafts, prereleases and non-stable tags.
     for page in range(1, 6):
         releases = api(f'repos/{UPSTREAM}/releases?per_page=100&page={page}')
         for release in releases:
-            if release['draft'] or release['prerelease'] != (channel == 'beta'): continue
-            pattern = r'\d+(?:\.\d+)+s' if channel == 'stable' else r'\d+(?:\.\d+)+'
-            if re.fullmatch(pattern, release['tag_name']): return release['tag_name']
+            if not isinstance(release, dict) or release.get('draft') is not False or release.get('prerelease') is not False:
+                continue
+            tag_name = release.get('tag_name')
+            if isinstance(tag_name, str) and STABLE_UPSTREAM_TAG_RE.fullmatch(tag_name):
+                return tag_name
         if len(releases) < 100: break
     raise RuntimeError('No official release found for ' + channel)
 
@@ -123,14 +204,14 @@ def signing(folder):
 
 
 def prepare(channel, upstream_tag, folder, target_tag=None):
+    channel = validate_channel(channel)
+    upstream_tag = validate_upstream_tag(upstream_tag)
+    folder = Path(folder)
     media_patch = ROOT / 'fork' / media_patch_name(channel)
     if folder.exists(): raise RuntimeError('Build directory already exists: ' + str(folder))
     revision = configured_revision()
     base_tag = public_tag(upstream_tag, channel)
-    revision_tag = public_tag(upstream_tag, channel, revision)
-    target_tag = base_tag if target_tag is None else target_tag
-    if target_tag not in (base_tag, revision_tag):
-        raise RuntimeError('Unexpected release tag for channel and revision: ' + target_tag)
+    target_tag = base_tag if target_tag is None else validate_public_tag(target_tag, upstream_tag, channel, revision)
     run('git', 'clone', '--quiet', '--shared', '--no-checkout', ROOT, folder)
     run('git', 'fetch', '--quiet', remote_url(UPSTREAM), 'refs/tags/' + upstream_tag, cwd=folder)
     run('git', 'checkout', '--quiet', '--detach', 'FETCH_HEAD', cwd=folder)
@@ -138,7 +219,7 @@ def prepare(channel, upstream_tag, folder, target_tag=None):
     gradle = folder / 'smarttubetv/build.gradle'
     original = gradle.read_text()
     match_name = re.search(r'versionName\s+"([^"]+)"', original)
-    match_code = re.search(r'versionCode\s+(\d+)', original)
+    match_code = re.search(r'versionCode\s+([0-9]+)', original)
     if not match_name or not match_code: raise RuntimeError('Unknown upstream version declaration')
     version = match_name[1]
     if version != upstream_tag.removesuffix('s'): raise RuntimeError('Upstream tag and source version disagree')
@@ -152,17 +233,18 @@ def prepare(channel, upstream_tag, folder, target_tag=None):
     run('git', 'apply', '--check', media_patch, cwd=folder / 'MediaServiceCore')
     run('git', 'apply', media_patch, cwd=folder / 'MediaServiceCore')
     text = re.sub(r'versionName\s+"[^"]+"', f'versionName "{version_name}"', original, count=1)
-    text = re.sub(r'versionCode\s+\d+', f'versionCode {version_code}', text, count=1)
+    text = re.sub(r'versionCode\s+[0-9]+', f'versionCode {version_code}', text, count=1)
     text = text.replace('def project = "SmartTube"', 'def project = "SmartTube_Shorts_Slider"')
     # One universal build really contains all three supported native ABIs.
     text = text.replace("abiFilters 'armeabi-v7a', 'arm64-v8a'", "abiFilters 'armeabi-v7a', 'arm64-v8a', 'x86'")
     text = text.replace("'x86', 'x86'", "'x86'")
     gradle.write_text(text)
-    for flavor in ['stable', 'beta']:
-        urls = [f'https://raw.githubusercontent.com/{REPO}/main/smarttube_{flavor}.json']
-        if flavor == 'stable': urls.insert(0, f'https://github.com/{REPO}/releases/latest/download/smarttube_stable.json')
-        path = folder / f'common/src/st{flavor}/res/values/update_urls.xml'
-        path.write_text('<resources>\n<string-array name="update_urls">\n' + ''.join('<item>' + url + '</item>\n' for url in urls) + '</string-array>\n</resources>\n')
+    urls = [
+        f'https://github.com/{REPO}/releases/latest/download/smarttube_stable.json',
+        f'https://raw.githubusercontent.com/{REPO}/main/smarttube_stable.json',
+    ]
+    path = folder / 'common/src/ststable/res/values/update_urls.xml'
+    path.write_text('<resources>\n<string-array name="update_urls">\n' + ''.join('<item>' + url + '</item>\n' for url in urls) + '</string-array>\n</resources>\n')
     provenance = {'channel': channel, 'upstream_tag': upstream_tag, 'upstream_commit': upstream_commit,
                   'version_name': version_name, 'version_code': version_code, 'tag': target_tag,
                   'fork_commit': run('git', 'rev-parse', 'HEAD', capture=True), 'patch_sha256': patch_digest(),
@@ -174,10 +256,12 @@ def prepare(channel, upstream_tag, folder, target_tag=None):
         shutil.copytree(ROOT / name, target, ignore=shutil.ignore_patterns('__pycache__'))
     for name in ROOT_FILES:
         shutil.copy2(ROOT / name, folder / name)
-    (folder / 'fork').mkdir(exist_ok=True)
+    fork_dir = folder / 'fork'
+    if fork_dir.exists(): shutil.rmtree(fork_dir)
+    fork_dir.mkdir()
     for name in ['config.json', 'shorts.patch', *media_patch_names(), 'apply_media_patch.py']:
-        shutil.copy2(ROOT / 'fork' / name, folder / 'fork' / name)
-    (folder / 'fork/build.json').write_text(json.dumps(provenance, indent=2) + '\n')
+        shutil.copy2(ROOT / 'fork' / name, fork_dir / name)
+    (fork_dir / 'build.json').write_text(json.dumps(provenance, indent=2) + '\n')
     run('git', 'config', 'user.name', 'SmartTube Shorts Slider build', cwd=folder)
     run('git', 'config', 'user.email', '69769543+valoche-68@users.noreply.github.com', cwd=folder)
     run('git', 'add', '-A', '--', 'build.gradle', 'common', 'smarttubetv', '.github', '.githooks', 'tools', 'docs', *ROOT_FILES, cwd=folder)
@@ -196,7 +280,7 @@ def existing_tag_commit(tag):
     return references.get(reference + '^{}', references.get(reference))
 
 
-def existing_revision_tags(upstream_tag, channel):
+def existing_revision_tags(upstream_tag, channel=STABLE_CHANNEL):
     base = public_tag(upstream_tag, channel)
     prefix = 'refs/tags/' + base + '.'
     result = subprocess.run(['git', 'ls-remote', '--tags', remote_url(), prefix + '*'],
@@ -209,7 +293,7 @@ def existing_revision_tags(upstream_tag, channel):
         if not name.startswith(prefix):
             continue
         suffix = name.removeprefix(prefix)
-        if re.fullmatch(r'[1-9]\d?', suffix):
+        if REVISION_SUFFIX_RE.fullmatch(suffix):
             rev = int(suffix)
             if peeled or rev not in revisions:
                 revisions[rev] = commit
@@ -218,11 +302,17 @@ def existing_revision_tags(upstream_tag, channel):
 
 def tag_build_info(tag, commit=None):
     data = api(f'repos/{REPO}/contents/fork/build.json?ref={commit or tag}')
-    return json.loads(base64.b64decode(data['content']))
+    return require_json_object(json.loads(base64.b64decode(data['content'])), 'fork/build.json')
 
 
 def validate_recovery_provenance(info, channel, upstream_tag, upstream_commit, target):
+    channel = validate_channel(channel)
+    upstream_tag = validate_upstream_tag(upstream_tag)
+    info = require_json_object(info, 'recovery provenance')
     revision = configured_revision()
+    validate_public_tag(target, upstream_tag, channel, revision)
+    if not isinstance(upstream_commit, str) or not upstream_commit:
+        raise RuntimeError('Invalid upstream commit for recovery')
     expected = {'channel': channel, 'upstream_tag': upstream_tag, 'upstream_commit': upstream_commit,
                 'tag': target, 'patch_sha256': patch_digest(),
                 'version_name': upstream_tag.removesuffix('s') + '-slider.' + str(revision)}
@@ -235,6 +325,10 @@ def validate_recovery_provenance(info, channel, upstream_tag, upstream_commit, t
 
 def recover_from_tag(channel, upstream_tag, upstream_commit, target, folder):
     """Rebuild the exact existing fork source commit, without creating or replacing any tag."""
+    channel = validate_channel(channel)
+    upstream_tag = validate_upstream_tag(upstream_tag)
+    validate_public_tag(target, upstream_tag, channel, configured_revision())
+    folder = Path(folder)
     media_patch = ROOT / 'fork' / media_patch_name(channel)
     commit = existing_tag_commit(target)
     if commit is None:
@@ -247,7 +341,7 @@ def recover_from_tag(channel, upstream_tag, upstream_commit, target, folder):
     checked_out = run('git', 'rev-parse', 'HEAD', cwd=folder, capture=True)
     if checked_out != commit:
         raise RuntimeError('Source tag changed during recovery; refusing to rebuild it')
-    info = json.loads((folder / 'fork/build.json').read_text())
+    info = read_json_object(folder / 'fork/build.json', 'fork/build.json')
     # Public tags may be renamed while retaining the exact already-built source commit.
     if target == public_tag(upstream_tag, channel) and info.get('tag') == public_tag(upstream_tag, channel, configured_revision()):
         info['tag'] = target
@@ -257,7 +351,7 @@ def recover_from_tag(channel, upstream_tag, upstream_commit, target, folder):
         raise RuntimeError('Existing source tag is not based directly on the expected upstream commit')
     run('git', 'submodule', 'update', '--init', '--recursive', cwd=folder)
     media = run('git', 'rev-parse', 'HEAD', cwd=folder / 'MediaServiceCore', capture=True)
-    if media != info['media_commit']:
+    if media != info.get('media_commit'):
         raise RuntimeError('Existing source tag has an unexpected media submodule')
     run('git', 'apply', '--check', media_patch, cwd=folder / 'MediaServiceCore')
     run('git', 'apply', media_patch, cwd=folder / 'MediaServiceCore')
@@ -283,10 +377,16 @@ def sdk_tool(name):
 
 
 def verify_apk(apk, provenance, arch):
+    provenance = require_json_object(provenance, 'APK provenance')
+    channel = validate_channel(provenance.get('channel'))
+    if arch not in ARCHES:
+        raise RuntimeError('Unknown APK architecture: ' + str(arch))
+    apk = Path(apk)
     badging = run(sdk_tool('aapt'), 'dump', 'badging', apk, capture=True)
-    expected = {'name': 'org.smarttube.' + provenance['channel'], 'versionCode': str(provenance['version_code']),
+    expected = {'name': 'org.smarttube.' + channel, 'versionCode': str(provenance['version_code']),
                 'versionName': provenance['version_name']}
-    package = badging.splitlines()[0]
+    lines = badging.splitlines()
+    package = lines[0] if lines else ''
     for field, value in expected.items():
         if f"{field}='{value}'" not in package: raise RuntimeError(f'APK {field} mismatch: {apk.name}')
     signature = run(sdk_tool('apksigner'), 'verify', '--print-certs', apk, capture=True)
@@ -297,21 +397,30 @@ def verify_apk(apk, provenance, arch):
     if abis != (set(ARCHES[:-1]) if arch == 'universal' else {arch}):
         raise RuntimeError(f'Incorrect native architectures in {apk.name}: {sorted(abis)}')
     resources = run(sdk_tool('aapt'), 'dump', '--values', 'resources', apk, capture=True)
-    expected_url = f'https://raw.githubusercontent.com/{REPO}/main/smarttube_{provenance["channel"]}.json'
+    expected_url = f'https://raw.githubusercontent.com/{REPO}/main/smarttube_{channel}.json'
     if expected_url not in resources: raise RuntimeError('Fork OTA address missing from compiled APK')
-    forbidden = ['SmartTubeNext/releases/download/latest/smarttube_', 'yuliskov/SmartTube/releases/download/latest/smarttube_', 'smarttube_beta2.json']
+    forbidden = ['SmartTubeNext/releases/download/latest/smarttube_', 'yuliskov/SmartTube/releases/download/latest/smarttube_',
+                 'smarttube_beta.json', 'smarttube_beta2.json']
     if any(value in resources for value in forbidden): raise RuntimeError('Official/obsolete OTA address in compiled APK')
     return {'file': apk.name, 'sha256': digest(apk), 'architectures': sorted(abis)}
 
 
 def make_assets(folder, provenance):
+    provenance = require_json_object(provenance, 'release provenance')
+    channel = validate_channel(provenance.get('channel'))
+    upstream_tag = validate_upstream_tag(provenance.get('upstream_tag'))
+    revision = release_revision(provenance, upstream_tag)
+    tag = validate_public_tag(provenance.get('tag'), upstream_tag, channel, revision)
+    folder = Path(folder)
     assets = folder / 'release_assets'
+    if assets.is_symlink() or (assets.exists() and any(assets.iterdir())):
+        raise RuntimeError('Preserve existing release assets and use an empty build folder')
     assets.mkdir(exist_ok=True)
     records = []
     for arch in ARCHES:
-        build_name = f'SmartTube_Shorts_Slider_{provenance["channel"]}_{provenance["version_name"]}_{arch}.apk'
-        name = f'SmartTube_Shorts_Slider_{provenance["channel"]}_{public_version(provenance["upstream_tag"])}_{arch}.apk'
-        source = folder / f'smarttubetv/build/outputs/apk/st{provenance["channel"]}/release' / build_name
+        build_name = f'SmartTube_Shorts_Slider_{channel}_{provenance["version_name"]}_{arch}.apk'
+        name = f'SmartTube_Shorts_Slider_{channel}_{public_version(upstream_tag)}_{arch}.apk'
+        source = folder / f'smarttubetv/build/outputs/apk/st{channel}/release' / build_name
         record = verify_apk(source, provenance, arch)
         record['file'] = name
         records.append(record)
@@ -320,7 +429,7 @@ def make_assets(folder, provenance):
     provenance['certificate_sha256'] = CONFIG['certificate_sha256']
     (assets / 'build-info.json').write_text(json.dumps(provenance, indent=2) + '\n')
     (assets / 'SHA256SUMS').write_text(''.join(record['sha256'] + '  ' + record['file'] + '\n' for record in records))
-    base = f'https://github.com/{REPO}/releases/download/{provenance["tag"]}/'
+    base = f'https://github.com/{REPO}/releases/download/{tag}/'
     downloads = {}
     for record, arch in zip(records, ARCHES):
         key = 'downloadUrlList' if arch == 'armeabi-v7a' else 'downloadUrlList_' + arch
@@ -331,7 +440,7 @@ def make_assets(folder, provenance):
                 'Tampons et pagination officiels ; aucune réserve garantie de 10 à 20 vidéos.']
     notes_en = ['Hideable Shorts auto-scroll button.', 'Native up/down navigation and auto-play enabled for new profiles.',
                 'Optional next-Short playback information preparation; speed benefit not measured.', 'Official buffering and pagination; no guaranteed queue of 10–20 videos.']
-    if CONFIG['revision'] >= 2:
+    if revision >= 2:
         notes_fr[:0] = ['Reconnaissance des Shorts conservée lors des copies et de la reprise de lecture.',
                        'Navigation et enchaînement parmi les Shorts disponibles, y compris sans playlist de section.']
         notes_en[:0] = ['Shorts identity retained through copies and playback restoration.',
@@ -339,11 +448,11 @@ def make_assets(folder, provenance):
     metadata = {'package': downloads, provenance['version_name']: {'versionCode': provenance['version_code'],
                 'changelog': notes_en, 'changelog_fr': notes_fr}}
     payload = json.dumps(metadata, indent=2, ensure_ascii=False) + '\n'
-    (assets / f'smarttube_{provenance["channel"]}.json').write_text(payload)
-    if provenance['channel'] == 'stable': (assets / 'smarttube_stable2.json').write_text(payload)
+    (assets / 'smarttube_stable.json').write_text(payload)
+    (assets / 'smarttube_stable2.json').write_text(payload)
     notes = f'''## Français
-Base officielle : [{provenance['upstream_tag']}](https://github.com/{UPSTREAM}/tree/{provenance['upstream_commit']}).
-Version : **{public_version(provenance['upstream_tag'])}**.
+Base officielle : [{upstream_tag}](https://github.com/{UPSTREAM}/tree/{provenance['upstream_commit']}).
+Version : **{public_version(upstream_tag)}**.
 
 ''' + '\n'.join('- ' + item for item in notes_fr) + '''
 
@@ -362,7 +471,14 @@ The maintainer's Fire TV test and speed comparison remain pending.
 
 
 def build(folder, provenance):
-    flavor = 'St' + provenance['channel']
+    provenance = require_json_object(provenance, 'build provenance')
+    channel = validate_channel(provenance.get('channel'))
+    if provenance.get('upstream_tag') is not None:
+        upstream_tag = validate_upstream_tag(provenance['upstream_tag'])
+        if provenance.get('tag') is not None:
+            validate_public_tag(provenance['tag'], upstream_tag, channel)
+    folder = Path(folder)
+    flavor = 'St' + channel
     run('bash', 'gradlew', '--init-script', ROOT / '.github/scripts/sabr-tests.gradle',
         ':common:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsPreferencesTest', '--tests', '*NextVideoPreloaderTest',
         '--tests', '*PlaybackNonceIsolationTest', '--tests', '*VideoShortsClassificationTest', '--tests', '*ShortsNavigationTest', '--tests', '*SuggestionsControllerTest',
@@ -376,23 +492,31 @@ def build(folder, provenance):
     return assets
 
 
-def commit_metadata(assets, channel):
-    names = [f'smarttube_{channel}.json'] + (['smarttube_stable2.json'] if channel == 'stable' else [])
-    # State writes also advance main; fetch them before committing the next channel's OTA files.
+def commit_metadata(assets, channel=STABLE_CHANNEL):
+    channel = validate_channel(channel)
+    assets = Path(assets)
+    names = ['smarttube_stable.json', 'smarttube_stable2.json']
+    for name in names:
+        if not (assets / name).is_file():
+            raise RuntimeError('Missing verified OTA metadata file: ' + name)
+    # State writes also advance main; fetch them before committing the stable OTA files.
     run('git', 'pull', '--ff-only', 'origin', 'main')
     for name in names: shutil.copy2(assets / name, ROOT / name)
     run('git', 'add', '--', *names)
-    if subprocess.run(['git', 'diff', '--cached', '--quiet', '--', *names], cwd=ROOT).returncode:
+    diff = subprocess.run(['git', 'diff', '--cached', '--quiet', '--', *names], cwd=ROOT)
+    if diff.returncode not in (0, 1):
+        raise subprocess.CalledProcessError(diff.returncode, diff.args)
+    if diff.returncode == 1:
         run('git', 'commit', '-m', f'Update verified {channel} OTA metadata', '--', *names)
         run('git', 'push', 'origin', 'HEAD:main')
 
 
 def verify_remote_assets(tag, assets, *, require_complete=True):
     """Verify a draft's exact asset names and downloaded bytes; never trust a CLI upload result alone."""
-    expected = {path.name: path for path in assets.iterdir() if path.is_file()}
-    if not expected or len(expected) != len(list(assets.iterdir())):
-        raise RuntimeError('Release assets must contain only the expected files')
-    remote = json.loads(gh('release', 'view', tag, '--repo', REPO, '--json', 'assets,isDraft'))
+    expected = _validate_local_assets(assets)
+    remote = require_json_object(json.loads(gh('release', 'view', tag, '--repo', REPO, '--json', 'assets,isDraft')), 'remote release')
+    if not remote.get('isDraft'):
+        raise RuntimeError('Refusing to modify an already published release')
     names = [asset['name'] for asset in remote['assets']]
     if len(names) != len(set(names)) or not set(names).issubset(expected):
         raise RuntimeError('Unexpected or duplicate remote release assets')
@@ -403,8 +527,9 @@ def verify_remote_assets(tag, assets, *, require_complete=True):
     if names:
         with tempfile.TemporaryDirectory() as temp:
             gh('release', 'download', tag, '--repo', REPO, '--dir', temp)
-            downloaded = {path.name for path in Path(temp).iterdir() if path.is_file()}
-            if downloaded != set(names):
+            downloaded_entries = list(Path(temp).iterdir())
+            downloaded = {path.name for path in downloaded_entries if path.is_file()}
+            if len(downloaded) != len(downloaded_entries) or downloaded != set(names):
                 raise RuntimeError('Downloaded release assets disagree with remote metadata')
             for name in names:
                 if digest(Path(temp) / name) != digest(expected[name]):
@@ -413,23 +538,31 @@ def verify_remote_assets(tag, assets, *, require_complete=True):
 
 
 def publish(folder, provenance, assets):
-    tag = provenance['tag']
+    provenance = require_json_object(provenance, 'release provenance')
+    channel = validate_channel(provenance.get('channel'))
+    upstream_tag = validate_upstream_tag(provenance.get('upstream_tag'))
+    revision = release_revision(provenance, upstream_tag) if ('version_name' in provenance or 'version_code' in provenance) else None
+    tag = validate_public_tag(provenance.get('tag'), upstream_tag, channel, revision)
+    folder = Path(folder)
+    assets = Path(assets)
+    _validate_local_assets(assets)
+    existing = existing_release(tag)
+    if existing is not None and not existing['isDraft']:
+        raise RuntimeError('Refusing to replace an already published release')
     # The immutable tag must point at exactly the source that produced the validated APKs.
     run('git', 'push', remote_url(), provenance['source_commit'] + ':refs/tags/' + tag, cwd=folder)
-    existing = existing_release(tag)
     if existing is None:
         args = ['release', 'create', tag, '--repo', REPO, '--verify-tag', '--draft', '--title',
-                f'SmartTube Shorts Slider {provenance["upstream_tag"].removesuffix("s")} — {provenance["channel"]}',
+                f'SmartTube Shorts Slider {upstream_tag.removesuffix("s")} — {channel}',
                 '--notes-file', str(folder / 'release_notes.md')]
-        if provenance['channel'] == 'beta': args.append('--prerelease')
         try:
             gh(*args) # Creating the draft separately makes partial uploads recoverable.
         except subprocess.CalledProcessError:
             existing = existing_release(tag)
             if existing is None:
                 raise
-    if existing is not None and not existing['isDraft']:
-        raise RuntimeError('Refusing to replace an already published release')
+            if not existing['isDraft']:
+                raise RuntimeError('Refusing to replace an already published release')
     uploaded = verify_remote_assets(tag, assets, require_complete=False)
     for path in sorted(assets.iterdir()):
         if path.name in uploaded:
@@ -445,8 +578,8 @@ def publish(folder, provenance, assets):
         else:
             uploaded.add(path.name)
     verify_remote_assets(tag, assets)
-    gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest=' + ('true' if provenance['channel'] == 'stable' else 'false'))
-    commit_metadata(assets, provenance['channel'])
+    gh('release', 'edit', tag, '--repo', REPO, '--draft=false', '--latest=true')
+    commit_metadata(assets, channel)
     try:
         gh('workflow', 'run', 'virustotal_scan.yml', '--repo', REPO, '-f', 'release_tag=' + tag)
     except subprocess.CalledProcessError:
@@ -458,8 +591,9 @@ def state_read():
     if result.returncode:
         if '404' in result.stderr: return {}, None
         raise RuntimeError('Cannot read automation state')
-    data = json.loads(result.stdout)
-    return json.loads(base64.b64decode(data['content'])), data['sha']
+    data = require_json_object(json.loads(result.stdout), 'automation state response')
+    state = require_json_object(json.loads(base64.b64decode(data['content'])), 'automation state')
+    return state, data['sha']
 
 
 def state_write(state, sha):
@@ -486,19 +620,24 @@ def state_write(state, sha):
 
 
 def existing_release(tag):
-    result = subprocess.run(['gh', 'release', 'view', tag, '--repo', REPO, '--json', 'isDraft'], capture_output=True, text=True)
+    result = subprocess.run(['gh', 'release', 'view', tag, '--repo', REPO, '--json', 'isDraft,isPrerelease'], capture_output=True, text=True)
     if result.returncode:
         if 'release not found' in result.stderr.lower() or '404' in result.stderr: return None
         raise RuntimeError('Cannot inspect release')
-    return json.loads(result.stdout)
+    status = require_json_object(json.loads(result.stdout), 'release status')
+    if status.get('isPrerelease') is not False:
+        raise RuntimeError('Refusing to use a prerelease as a stable release')
+    return status
 
 
-def is_scheduled_run(retry):
-    return not retry and os.environ.get('GITHUB_EVENT_NAME') == 'schedule'
+def can_skip_published_patch_update(retry):
+    return not retry and os.environ.get('GITHUB_EVENT_NAME') in ('schedule', 'workflow_dispatch')
 
 
 def has_published_state(state, channel, upstream_commit, published_digest, upstream_tag, target):
-    if not isinstance(published_digest, str) or not published_digest:
+    channel = validate_channel(channel)
+    upstream_tag = validate_upstream_tag(upstream_tag)
+    if not isinstance(state, dict) or not isinstance(published_digest, str) or not published_digest:
         return False
     entry = state.get(f'{channel}:{upstream_commit}:{published_digest}')
     if not isinstance(entry, dict) or entry.get('status') != 'published':
@@ -508,6 +647,9 @@ def has_published_state(state, channel, upstream_commit, published_digest, upstr
 
 def resolve_target(channel, upstream_tag, upstream_commit, folder):
     """Select the immutable target tag for this release without replacing existing tags."""
+    channel = validate_channel(channel)
+    upstream_tag = validate_upstream_tag(upstream_tag)
+    folder = Path(folder)
     revision = configured_revision()
     base_tag = public_tag(upstream_tag, channel)
     hotfix_tag = public_tag(upstream_tag, channel, revision)
@@ -520,14 +662,16 @@ def resolve_target(channel, upstream_tag, upstream_commit, folder):
         if base_existing['isDraft']:
             info_path = folder / 'release_assets/build-info.json'
             if info_path.exists():
-                local_info = json.loads(info_path.read_text())
-                if (local_info.get('tag') == base_tag and
+                local_info = read_json_object(info_path, 'build-info.json')
+                if (local_info.get('channel') == channel and
+                        local_info.get('upstream_tag') == upstream_tag and
+                        local_info.get('tag') == base_tag and
                         local_info.get('version_name') == upstream_tag.removesuffix('s') + '-slider.' + str(revision)):
                     return base_tag, base_existing, None
             commit = existing_tag_commit(base_tag)
             if commit is None:
                 raise RuntimeError('Draft recovery requires its existing immutable source tag')
-            base_info = tag_build_info(base_tag, commit)
+            base_info = require_json_object(tag_build_info(base_tag, commit), 'fork/build.json')
             if base_info.get('channel') != channel or base_info.get('upstream_tag') != upstream_tag:
                 raise RuntimeError('Existing tag metadata does not match channel or upstream tag')
             base_rev = release_revision(base_info, upstream_tag)
@@ -543,7 +687,7 @@ def resolve_target(channel, upstream_tag, upstream_commit, folder):
         temp = tempfile.TemporaryDirectory()
         try:
             gh('release', 'download', base_tag, '--repo', REPO, '--dir', temp.name, '--pattern', '*.json')
-            base_info = json.loads((Path(temp.name) / 'build-info.json').read_text())
+            base_info = read_json_object(Path(temp.name) / 'build-info.json', 'build-info.json')
             if base_info.get('channel') != channel or base_info.get('upstream_tag') != upstream_tag:
                 raise RuntimeError('Published tag metadata does not match channel or upstream tag')
             if base_info.get('certificate_sha256') != CONFIG['certificate_sha256']:
@@ -563,7 +707,7 @@ def resolve_target(channel, upstream_tag, upstream_commit, folder):
 
     base_commit = existing_tag_commit(base_tag)
     if base_commit is not None:
-        base_info = tag_build_info(base_tag, base_commit)
+        base_info = require_json_object(tag_build_info(base_tag, base_commit), 'fork/build.json')
         if base_info.get('channel') != channel or base_info.get('upstream_tag') != upstream_tag:
             raise RuntimeError('Existing tag metadata does not match channel or upstream tag')
         base_rev = release_revision(base_info, upstream_tag)
@@ -581,54 +725,62 @@ def resolve_target(channel, upstream_tag, upstream_commit, folder):
 
 
 def reconcile_published_release(target, channel, upstream_tag, upstream_commit, state, retry=False, downloaded=None):
-    revision = configured_revision()
-    allowed_tags = (target, public_tag(upstream_tag, channel, revision)) if target == public_tag(upstream_tag, channel) else (target,)
+    try:
+        channel = validate_channel(channel)
+        upstream_tag = validate_upstream_tag(upstream_tag)
+        revision = configured_revision()
+        validate_public_tag(target, upstream_tag, channel, revision)
+        allowed_tags = (target, public_tag(upstream_tag, channel, revision)) if target == public_tag(upstream_tag, channel) else (target,)
 
-    def verify_and_commit(directory, info):
-        if info.get('channel') != channel or info.get('upstream_tag') != upstream_tag:
-            raise RuntimeError('Published tag metadata does not match channel or upstream tag')
-        if info.get('tag') not in allowed_tags:
-            raise RuntimeError('Published tag metadata does not match release tag')
-        if info.get('certificate_sha256') != CONFIG['certificate_sha256']:
-            raise RuntimeError('Published tag signing certificate mismatch')
-        if info.get('upstream_commit') != upstream_commit:
-            raise RuntimeError('Published tag has a different upstream commit')
-        if release_revision(info, upstream_tag) != revision:
-            raise RuntimeError('Published tag has inconsistent fork revision')
-        published_digest = info.get('patch_sha256')
-        if not isinstance(published_digest, str) or not published_digest:
-            raise RuntimeError('Published tag metadata is missing patch digest')
-        if published_digest != patch_digest():
-            if is_scheduled_run(retry) and has_published_state(state, channel, upstream_commit, published_digest, upstream_tag, target):
-                print(
-                    f'{channel}: {target} ({info["version_name"]}) is already published for {upstream_tag}; '
-                    'ignoring updated patches on scheduled run while fork revision is unchanged.'
-                )
-                return False
-            raise RuntimeError('Published tag has different sources; increment fork revision')
-        commit_metadata(directory, channel)
-        return True
+        def verify_and_commit(directory, info):
+            info = require_json_object(info, 'build-info.json')
+            if info.get('channel') != channel or info.get('upstream_tag') != upstream_tag:
+                raise RuntimeError('Published tag metadata does not match channel or upstream tag')
+            if info.get('tag') not in allowed_tags:
+                raise RuntimeError('Published tag metadata does not match release tag')
+            if info.get('certificate_sha256') != CONFIG['certificate_sha256']:
+                raise RuntimeError('Published tag signing certificate mismatch')
+            if info.get('upstream_commit') != upstream_commit:
+                raise RuntimeError('Published tag has a different upstream commit')
+            if release_revision(info, upstream_tag) != revision:
+                raise RuntimeError('Published tag has inconsistent fork revision')
+            published_digest = info.get('patch_sha256')
+            if not isinstance(published_digest, str) or not published_digest:
+                raise RuntimeError('Published tag metadata is missing patch digest')
+            if published_digest != patch_digest():
+                if can_skip_published_patch_update(retry) and has_published_state(state, channel, upstream_commit, published_digest, upstream_tag, target):
+                    run_kind = 'scheduled' if os.environ.get('GITHUB_EVENT_NAME') == 'schedule' else 'workflow_dispatch'
+                    print(
+                        f'{channel}: {target} ({info["version_name"]}) is already published for {upstream_tag}; '
+                        f'ignoring updated patches on {run_kind} run while fork revision is unchanged.'
+                    )
+                    return False
+                raise RuntimeError('Published tag has different sources; increment fork revision')
+            commit_metadata(directory, channel)
+            return True
 
-    if downloaded is not None:
-        temp_dir, info = downloaded
-        try:
+        if downloaded is not None:
+            temp_dir, info = downloaded
             return verify_and_commit(Path(temp_dir.name), info)
-        finally:
-            temp_dir.cleanup()
-    with tempfile.TemporaryDirectory() as temp:
-        gh('release', 'download', target, '--repo', REPO, '--dir', temp, '--pattern', '*.json')
-        info = json.loads((Path(temp) / 'build-info.json').read_text())
-        return verify_and_commit(Path(temp), info)
+        with tempfile.TemporaryDirectory() as temp:
+            gh('release', 'download', target, '--repo', REPO, '--dir', temp, '--pattern', '*.json')
+            info = read_json_object(Path(temp) / 'build-info.json', 'build-info.json')
+            return verify_and_commit(Path(temp), info)
+    finally:
+        if downloaded is not None:
+            downloaded[0].cleanup()
 
 
-def automate(channels, retry=False):
+def automate(channels=None, retry=False):
+    channels = normalize_channels(channels)
     state, sha = state_read()
     failed = False
-    for channel in channels:
-        tag = latest(channel)
+    for index, channel in enumerate(channels):
+        tag = validate_upstream_tag(latest(channel))
         source = gh('api', f'repos/{UPSTREAM}/commits/{tag}', '--jq', '.sha')
         key = f'{channel}:{source}:{patch_digest()}'
-        if not retry and state.get(key, {}).get('status') in ['failed', 'published']:
+        state_entry = state.get(key)
+        if not retry and isinstance(state_entry, dict) and state_entry.get('status') in ('failed', 'published'):
             print(f'{channel}: source already processed; manual retry available.')
             continue
         folder = ROOT / 'release-build' / channel
@@ -641,14 +793,18 @@ def automate(channels, retry=False):
                         assets = folder / 'release_assets'
                         info_path = assets / 'build-info.json'
                         if info_path.exists():
-                            info = json.loads(info_path.read_text())
+                            info = read_json_object(info_path, 'build-info.json')
                             validate_recovery_provenance(info, channel, tag, source, target)
-                            for record, arch in zip(info['apks'], ARCHES):
+                            apks = info.get('apks')
+                            if not isinstance(apks, list) or len(apks) != len(ARCHES):
+                                raise RuntimeError('Retained draft build does not contain all four architectures')
+                            for record, arch in zip(apks, ARCHES):
+                                if (not isinstance(record, dict) or not isinstance(record.get('file'), str) or
+                                        Path(record['file']).name != record['file'] or record['file'] in ('', '.', '..')):
+                                    raise RuntimeError('Retained draft APK record has invalid filename')
                                 verified = verify_apk(assets / record['file'], info, arch)
                                 if verified != record:
                                     raise RuntimeError('Retained draft APK differs from its validation record')
-                            if len(info['apks']) != len(ARCHES):
-                                raise RuntimeError('Retained draft build does not contain all four architectures')
                         else:
                             info = recover_from_tag(channel, tag, source, target, folder)
                             assets = build(folder, info)
@@ -683,25 +839,55 @@ def automate(channels, retry=False):
             continue
         state[key] = {'status': status, 'tag': tag, 'run_id': os.environ.get('GITHUB_RUN_ID', 'local')}
         state_write(state, sha)
-        state, sha = state_read()
+        if index + 1 < len(channels):
+            state, sha = state_read()
     if failed: raise SystemExit(1)
 
 
-if __name__ == '__main__':
+def build_parser():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('command', choices=['prepare', 'build', 'automate'])
-    parser.add_argument('--channel', choices=['stable', 'beta', 'all'], default='all')
+    parser.add_argument('--channel', default=STABLE_CHANNEL, help='Release channel (only stable is supported)')
     parser.add_argument('--tag')
     parser.add_argument('--folder', type=Path)
     parser.add_argument('--retry', action='store_true')
-    args = parser.parse_args()
-    if args.command == 'automate': automate(['stable', 'beta'] if args.channel == 'all' else [args.channel], args.retry)
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    try:
+        channel = validate_channel(args.channel)
+    except RuntimeError as error:
+        parser.error(str(error))
+    if args.command == 'automate':
+        if args.tag is not None:
+            parser.error('--tag is only valid with prepare')
+        if args.folder is not None:
+            parser.error('--folder is only valid with prepare or build')
+        automate([channel], args.retry)
+        return
+    if args.folder is None:
+        parser.error('--folder is required for prepare and build')
+    if args.retry:
+        parser.error('--retry is only valid with automate')
+    folder = args.folder.resolve()
+    if args.command == 'prepare':
+        if args.tag is not None:
+            try:
+                validate_upstream_tag(args.tag)
+            except RuntimeError as error:
+                parser.error(str(error))
+        tag = args.tag or latest(channel)
+        info = prepare(channel, tag, folder)
+        (folder / 'release-plan.json').write_text(json.dumps(info, indent=2) + '\n')
     else:
-        if args.channel == 'all' or args.folder is None: parser.error('A single channel and --folder are required')
-        folder = args.folder.resolve()
-        if args.command == 'prepare':
-            info = prepare(args.channel, args.tag or latest(args.channel), folder)
-            (folder / 'release-plan.json').write_text(json.dumps(info, indent=2))
-        else:
-            info = json.loads((folder / 'release-plan.json').read_text())
-            build(folder, info)
+        if args.tag is not None:
+            parser.error('--tag is only valid with prepare')
+        info = read_json_object(folder / 'release-plan.json', 'release-plan.json')
+        build(folder, info)
+
+
+if __name__ == '__main__':
+    main()

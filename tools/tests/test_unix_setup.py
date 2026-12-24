@@ -277,6 +277,27 @@ else:
         self.assert_launched(result, events)
         self.assertFalse(any(name == 'sudo' for name, _ in events))
 
+    def test_non_stable_channel_stops_before_installing_or_downloading(self):
+        self.executable('apt-get')
+        for arguments in (('--channel', 'beta'), ('--channel=beta',), ('--channel', 'all'),
+                          ('--channel=all',), ('--channel',), ('--official-settings', '--channel', 'beta')):
+            with self.subTest(arguments=arguments):
+                self.events.unlink(missing_ok=True)
+                result, events = self.launch(*arguments)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(events, [])
+                self.assertIn('stable', result.stderr)
+
+    def test_stable_channel_and_option_values_resembling_flags_are_accepted(self):
+        for name in ('python3', 'adb', 'apt-get'):
+            self.executable(name)
+        for arguments in (('--channel', 'stable'), ('--channel=stable',), ('--profile', '--channel')):
+            with self.subTest(arguments=arguments):
+                self.events.unlink(missing_ok=True)
+                result, events = self.launch(*arguments)
+                self.assert_launched(result, events)
+                self.assertIn(['assistant', list(arguments)], events)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -640,10 +640,19 @@ index 19599106..99f784eb 100644
 \ No newline at end of file
 +}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
-index 610fbcd1..f0074492 100644
+index 610fbcd1..ae1bc8b9 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
-@@ -25,6 +25,8 @@ public class VideoInfoService extends VideoInfoServiceBase {
+@@ -16,6 +16,8 @@ import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
+ import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfoHls;
+ import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfoReel;
+ 
++import java.util.ArrayList;
++import java.util.Collections;
+ import java.util.List;
+ 
+ import retrofit2.Call;
+@@ -25,20 +27,64 @@ public class VideoInfoService extends VideoInfoServiceBase {
      private static final AppClient IOS_CLIENT = AppClient.VISIONOS;
      private static final AppClient TV_CLIENT = AppClient.TV_DOWNGRADED;
      private static final AppClient WEB_CLIENT = AppClient.WEB_EMBED;
@@ -652,12 +661,39 @@ index 610fbcd1..f0074492 100644
      private static VideoInfoService sInstance;
      private final VideoInfoApi mVideoInfoApi;
      private boolean mUseAuth;
-@@ -33,7 +35,26 @@ public class VideoInfoService extends VideoInfoServiceBase {
+-    private List<TranslationLanguage> mCachedTranslationLanguages;
+-    private int mTranslationLanguagesAttempts;
++    // A speculative lookup gets a fresh service, but the language catalogue is
++    // session-wide. Never consume the foreground service's retries or wait for its I/O.
++    private static final TranslationCache sPreparationLanguages = new TranslationCache();
++    private final TranslationCache mLanguages;
      private boolean mIsRestrictedVideosAllowed = true;
  
-     private VideoInfoService() {
+-    private VideoInfoService() {
 -        mVideoInfoApi = RetrofitHelper.create(VideoInfoApi.class);
++    private static final class TranslationCache {
++        private volatile List<TranslationLanguage> languages;
++        private int attempts;
++        private boolean loading;
++
++        synchronized boolean start() {
++            if (languages != null || loading || attempts >= 2) return false;
++            attempts++;
++            loading = true;
++            return true;
++        }
++
++        synchronized void finish(List<TranslationLanguage> result) {
++            loading = false;
++            if (result != null && !result.isEmpty()) {
++                languages = Collections.unmodifiableList(new ArrayList<>(result));
++            }
++        }
++    }
++
++    private VideoInfoService(TranslationCache languages) {
 +        super(true);
++        mLanguages = languages;
 +        mVideoInfoApi = sharedVideoInfoApi();
 +    }
 +
@@ -676,10 +712,47 @@ index 610fbcd1..f0074492 100644
 +    }
 +
 +    public static VideoInfoService createForPreparation() {
-+        return new VideoInfoService();
++        return new VideoInfoService(sPreparationLanguages);
      }
  
      public static VideoInfoService instance() {
+         if (sInstance == null) {
+-            sInstance = new VideoInfoService();
++            sInstance = new VideoInfoService(new TranslationCache());
+         }
+ 
+         return sInstance;
+@@ -193,22 +239,21 @@ public class VideoInfoService extends VideoInfoServiceBase {
+             // The translation languages list is global (same for every video), so fetch it once per session.
+             // Previously a full extra WEB video info request ran before EVERY video whenever the list had < 100
+             // entries, adding seconds to playback start on low-end devices.
+-            if (mCachedTranslationLanguages == null && mTranslationLanguagesAttempts < 2) {
+-                mTranslationLanguagesAttempts++;
++            if (mLanguages.start()) {
+                 mUseAuth = false;
+-                VideoInfo webInfo = null;
++                List<TranslationLanguage> languages = null;
+                 try {
+-                    webInfo = getVideoInfoReal(AppClient.WEB_DUMMY, videoId, clickTrackingParams);
++                    VideoInfo webInfo = getVideoInfoReal(AppClient.WEB_DUMMY, videoId, clickTrackingParams);
++                    if (webInfo != null) languages = webInfo.getTranslationLanguages();
+                 } catch (Exception e) {
+                     e.printStackTrace();
+-                }
+-                if (webInfo != null && webInfo.getTranslationLanguages() != null && !webInfo.getTranslationLanguages().isEmpty()) {
+-                    mCachedTranslationLanguages = webInfo.getTranslationLanguages();
++                } finally {
++                    mLanguages.finish(languages);
+                 }
+             }
+ 
+-            if (mCachedTranslationLanguages != null) {
+-                result.setTranslationLanguages(mCachedTranslationLanguages);
++            if (mLanguages.languages != null) {
++                result.setTranslationLanguages(mLanguages.languages);
+             }
+         }
+ 
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/VideoInfoServiceBase.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/VideoInfoServiceBase.java
 index f998b18a..7a1b935f 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/VideoInfoServiceBase.java

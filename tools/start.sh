@@ -154,9 +154,41 @@ smarttube_install_macos() {
 }
 
 smarttube_need_adb=1
+smarttube_expect_channel=0
+smarttube_skip_value=0
 for smarttube_argument do
-    case "$smarttube_argument" in -h|--help|--download-only|--backup|--backup=*) smarttube_need_adb=0 ;; esac
+    if [ "$smarttube_expect_channel" = 1 ]; then
+        if [ "$smarttube_argument" != stable ]; then
+            printf '%s\n' "Canal '$smarttube_argument' non pris en charge : seul le canal stable (--channel stable) est disponible." >&2
+            exit 2
+        fi
+        smarttube_expect_channel=0
+        continue
+    fi
+    if [ "$smarttube_skip_value" = 1 ]; then
+        smarttube_skip_value=0
+        continue
+    fi
+    case "$smarttube_argument" in
+        --) break ;;
+        -h|--help|--download-only) smarttube_need_adb=0 ;;
+        --backup) smarttube_need_adb=0; smarttube_skip_value=1 ;;
+        --backup=*) smarttube_need_adb=0 ;;
+        --channel) smarttube_expect_channel=1 ;;
+        --channel=stable) ;;
+        --channel=*)
+            printf '%s\n' "Canal '${smarttube_argument#--channel=}' non pris en charge : seul le canal stable (--channel stable) est disponible." >&2
+            exit 2
+            ;;
+        --connect|--device|--arch|--output|--version|--profile|--navigation|--autoplay|--section|--undo)
+            smarttube_skip_value=1
+            ;;
+    esac
 done
+if [ "$smarttube_expect_channel" = 1 ]; then
+    printf '%s\n' 'Option --channel incomplete : seul --channel stable est pris en charge.' >&2
+    exit 2
+fi
 smarttube_find_python
 smarttube_adb=
 if [ "$smarttube_need_adb" = 1 ]; then smarttube_find_adb; fi

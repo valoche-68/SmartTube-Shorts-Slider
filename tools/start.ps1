@@ -111,16 +111,57 @@ function Install-SliderPackage {
     Update-SliderProcessPath
 }
 
+function Assert-SliderChannel {
+    param([string[]]$AssistantArguments)
+    $expectChannel = $false
+    $skipValue = $false
+    foreach ($argument in $AssistantArguments) {
+        if ($expectChannel) {
+            if ($argument -cne 'stable') {
+                throw "Canal '$argument' non pris en charge : seul le canal stable (--channel stable) est disponible."
+            }
+            $expectChannel = $false
+            continue
+        }
+        if ($skipValue) { $skipValue = $false; continue }
+        if ($argument -eq '--') { break }
+        if ($argument -eq '--channel') { $expectChannel = $true; continue }
+        if ($argument -like '--channel=*') {
+            $channel = $argument.Substring('--channel='.Length)
+            if ($channel -cne 'stable') {
+                throw "Canal '$channel' non pris en charge : seul le canal stable (--channel stable) est disponible."
+            }
+            continue
+        }
+        if ($argument -in @('--backup', '--connect', '--device', '--arch', '--output',
+                            '--version', '--profile', '--navigation', '--autoplay', '--section', '--undo')) {
+            $skipValue = $true
+        }
+    }
+    if ($expectChannel) {
+        throw 'Option --channel incomplete : seul --channel stable est pris en charge.'
+    }
+}
+
 function Test-SliderNeedsAdb {
     param([string[]]$AssistantArguments)
+    $skipValue = $false
     foreach ($argument in $AssistantArguments) {
-        if ($argument -in @('-h', '--help', '--download-only', '--backup') -or $argument -like '--backup=*') { return $false }
+        if ($skipValue) { $skipValue = $false; continue }
+        if ($argument -eq '--') { break }
+        if ($argument -in @('-h', '--help', '--download-only')) { return $false }
+        if ($argument -eq '--backup' -or $argument -like '--backup=*') { return $false }
+        if ($argument -in @('--channel', '--connect', '--device', '--arch', '--output',
+                            '--version', '--profile', '--navigation', '--autoplay', '--section', '--undo')) {
+            $skipValue = $true
+        }
     }
     return $true
 }
 
 function Initialize-SliderPrerequisites {
     param([string[]]$AssistantArguments)
+    Assert-SliderChannel $AssistantArguments
     $python = Find-SliderPython
     if (-not $python) {
         Install-SliderPackage 'Python.Python.3.13' 'Python 3.10+'

@@ -68,6 +68,7 @@ public class ShortsPreferencesTest {
         tweaks.onProfileChanged();
         assertFalse(tweaks.isLoopShortsEnabled());
         tweaks.setLoopShortsEnabled(true);
+        tweaks.onProfileChanged();
         assertFalse(tweaks.isShortsAutoScrollEnabled());
     }
     @Test public void officialLiveAndChapterPreferencesSurviveSavingShortsSettings() {
@@ -107,5 +108,40 @@ public class ShortsPreferencesTest {
         tweaks.onProfileChanged();
         assertFalse(tweaks.isShortsButtonVisible());
         assertFalse(tweaks.isShortsPreparationEnabled());
+    }
+
+    @Test public void autoScrollAndLegacyMigrationPersistImmediatelyBeforeProfileChange() {
+        prefs.enableMultiProfiles(true);
+        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
+                .putString("last_profile_name", "profile_a").commit();
+        String[] legacy = new String[62];
+        Arrays.fill(legacy, "null");
+        legacy[44] = "false";
+        legacy[61] = "false";
+        prefs.setProfileData("video_player_tweaks_data", Helpers.mergeData((Object[]) legacy));
+        // Migrate on profile_a, then switch profiles immediately without draining the Looper.
+        tweaks.onProfileChanged();
+        assertFalse(tweaks.isShortsAutoScrollEnabled());
+        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
+                .putString("last_profile_name", "profile_b").commit();
+        tweaks.onProfileChanged();
+        assertTrue(tweaks.isShortsAutoScrollEnabled());
+        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
+                .putString("last_profile_name", "profile_a").commit();
+        tweaks.onProfileChanged();
+        assertFalse(tweaks.isShortsAutoScrollEnabled());
+        assertTrue(tweaks.isLoopShortsEnabled());
+
+        // Toggle auto-scroll on profile_a and switch immediately without draining the Looper.
+        tweaks.setShortsAutoScrollEnabled(true);
+        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
+                .putString("last_profile_name", "profile_b").commit();
+        tweaks.onProfileChanged();
+        assertTrue(tweaks.isShortsAutoScrollEnabled());
+        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
+                .putString("last_profile_name", "profile_a").commit();
+        tweaks.onProfileChanged();
+        assertTrue(tweaks.isShortsAutoScrollEnabled());
+        assertFalse(tweaks.isLoopShortsEnabled());
     }
 }

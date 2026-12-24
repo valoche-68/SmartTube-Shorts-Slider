@@ -166,6 +166,23 @@ Assert ($python.Path -eq 'C:\Current Python\python.exe') 'Find a supported Pytho
 Assert ($script:tested.Count -eq 2) 'Never execute a Store alias'
 """)
 
+    def test_non_stable_channel_is_rejected_before_installing_or_checking_tools(self):
+        self.run_powershell(r"""
+function Find-SliderPython { throw 'Python should not be checked for a rejected channel' }
+function Find-SliderAdb { throw 'ADB should not be checked for a rejected channel' }
+function Install-SliderPackage { throw 'Nothing should be installed for a rejected channel' }
+Assert-SliderChannel @('--channel', 'stable')
+Assert-SliderChannel @('--channel=stable')
+Assert-SliderChannel @('--profile', '--channel')
+foreach ($bad in @(@('--channel', 'beta'), @('--channel=beta'), @('--channel', 'all'),
+                   @('--channel=all'), @('--channel', 'STABLE'), @('--channel'))) {
+    $failed = $false
+    try { Initialize-SliderPrerequisites $bad | Out-Null }
+    catch { $failed = $_.Exception.Message -match 'stable' }
+    Assert $failed ('Rejected channel must fail early: ' + ($bad -join ' '))
+}
+""")
+
 
 if __name__ == "__main__":
     unittest.main()

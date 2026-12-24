@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
-"""Outil expérimental pour les sauvegardes de SmartTube officiel ; résultat dans le lecteur non validé."""
+"""Outil expérimental pour les sauvegardes de SmartTube officiel stable ; résultat dans le lecteur non validé."""
 import argparse
-import copy
 import hashlib
 import io
 import json
@@ -17,8 +16,10 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 
-# Same targeted preference slots and native key-conflict handling in these official tags.
-# 32.68 beta: ffa16426ea3c; stable: 94553dd7151e. Unknown builds remain rejected.
+# Same targeted preference slots and native key-conflict handling in these official stable tags.
+# 32.68 stable: 94553dd7151e. Unknown builds remain rejected.
+CHANNEL = "stable"
+PACKAGE = "org.smarttube.stable"
 SUPPORTED = {"32.56": 2446, "32.68": 2458}
 DELIM = "%OB%"
 TWEAKS = "video_player_tweaks_data"
@@ -43,7 +44,9 @@ def private_write(path, data):
 
 
 class Backup:
-    def __init__(self, data, package, profile=None):
+    def __init__(self, data, package=PACKAGE, profile=None):
+        if package != PACKAGE:
+            raise ConfigError("Seules les sauvegardes SmartTube stable (org.smarttube.stable) sont prises en charge.")
         self.package = package
         self.entries = {}
         try:
@@ -61,9 +64,12 @@ class Backup:
                     self.entries[item.filename] = archive.read(item)
         except (zipfile.BadZipFile, RuntimeError, OSError) as exc:
             raise ConfigError("Sauvegarde ZIP illisible ou incomplète.") from exc
-        matches = [name for name in self.entries if name.endswith("shared_prefs/" + package + "_preferences.xml")]
+        prefs = [name for name in self.entries if re.search(r"(?:^|/)shared_prefs/[^/]+_preferences\.xml$", name)]
+        matches = [name for name in prefs if name.endswith("shared_prefs/" + PACKAGE + "_preferences.xml")]
+        if len(prefs) != len(matches):
+            raise ConfigError("Sauvegarde non stable ou multi-canaux refusée : seule une sauvegarde SmartTube stable (org.smarttube.stable) est prise en charge.")
         if len(matches) != 1:
-            raise ConfigError("Il faut une sauvegarde complète et unique du canal choisi.")
+            raise ConfigError("Il faut une sauvegarde complète et unique SmartTube stable (org.smarttube.stable).")
         self.xml_path = matches[0]
         self.root = self.xml_path.rsplit("shared_prefs/", 1)[0]
         raw = self.entries[self.xml_path]
@@ -107,7 +113,10 @@ class Backup:
     def slots(self, name):
         path, key = self.location(name)
         element = self.xml_values.get(key)
-        text = self.entries[path].decode("utf-8") if path in self.entries else (element.text if element is not None else None)
+        try:
+            text = self.entries[path].decode("utf-8") if path in self.entries else (element.text if element is not None else None)
+        except UnicodeDecodeError as exc:
+            raise ConfigError("Réglages illisibles dans la sauvegarde.") from exc
         if text is None or text == "":
             return []
         if DELIM not in text or len(text.split(DELIM)) > 128:
@@ -126,7 +135,7 @@ class Backup:
         path, key = self.location(name)
         text = DELIM.join(values)
         if path in self.entries or key not in self.xml_values:
-            self.entries[path] = text.encode()
+            self.entries[path] = text.encode("utf-8")
         else:
             self.xml_values[key].text = text
             self.xml_changed = True
@@ -169,17 +178,24 @@ def configure(backup, navigation=None, autoplay=None, section=None):
 
 
 def undo(backup, record):
-    if record.get("package") != backup.package or record.get("profile") != backup.profile or record.get("schema") != 1:
-        raise ConfigError("Annulation incompatible avec ce canal ou ce profil.")
-    for key, change in record["changes"].items():
-        if key not in FIELDS or not re.fullmatch(r"true|false|null|-?\d+", change["before"]):
+    if (not isinstance(record, dict) or record.get("package") != PACKAGE or
+            record.get("package") != backup.package or record.get("profile") != backup.profile or
+            record.get("schema") != 1):
+        raise ConfigError("Annulation incompatible avec le canal stable ou ce profil.")
+    changes = record.get("changes")
+    if not isinstance(changes, dict):
+        raise ConfigError("Journal d'annulation invalide.")
+    for key, change in changes.items():
+        if (key not in FIELDS or not isinstance(change, dict) or
+                not isinstance(change.get("before"), str) or not isinstance(change.get("after"), str) or
+                not re.fullmatch(r"true|false|null|-?\d+", change["before"])):
             raise ConfigError("Journal d'annulation invalide.")
         if backup.state()[key] != change["after"]:
             raise ConfigError("Un réglage ciblé a changé depuis : annulation interrompue pour le préserver.")
-    for key, change in record["changes"].items():
+    for key, change in changes.items():
         name, index, _ = FIELDS[key]
         backup.set_slot(name, index, change["before"])
-    return {key: {"before": change["after"], "after": change["before"]} for key, change in record["changes"].items()}
+    return {key: {"before": change["after"], "after": change["before"]} for key, change in changes.items()}
 
 
 class Adb:
@@ -195,10 +211,13 @@ class Adb:
             raise ConfigError("Choisir un appareil connecté avec --device ; sélection automatique uniquement s'il est unique.")
         self.serial = serial or available[0]
 
-    def run(self, *args, check=True):
+    def run(self, *args, check=True, timeout=60):
         command = [self.executable]
         if getattr(self, "serial", None): command += ["-s", self.serial]
-        result = subprocess.run(command + list(args), capture_output=True, text=True)
+        try:
+            result = subprocess.run(command + list(args), capture_output=True, text=True, timeout=timeout)
+        except subprocess.TimeoutExpired as exc:
+            raise ConfigError("Délai ADB dépassé : " + args[0]) from exc
         if check and result.returncode:
             raise ConfigError("Commande ADB échouée : " + args[0])
         return result
@@ -206,10 +225,12 @@ class Adb:
     def shell(self, *args, check=True):
         return self.run("shell", " ".join(shlex.quote(arg) for arg in args), check=check)
 
-    def version(self, package):
+    def version(self, package=PACKAGE):
+        if package != PACKAGE:
+            raise ConfigError("Seul le canal stable (org.smarttube.stable) est pris en charge.")
         data = self.shell("dumpsys", "package", package).stdout
-        name = re.search(r"versionName=([^\s]+)", data)
-        code = re.search(r"versionCode=(\d+)", data)
+        name = re.search(r"\bversionName=([^\s]+)", data)
+        code = re.search(r"\bversionCode=(\d+)", data)
         if not name or not code or SUPPORTED.get(name[1]) != int(code[1]):
             raise ConfigError("Version officielle non vérifiée. Utiliser les réglages manuels décrits dans le guide.")
         return name[1]
@@ -230,7 +251,8 @@ def main(argv=None):
             stream.reconfigure(errors="backslashreplace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--device", help="Identifiant adb de la TV déjà connectée")
-    parser.add_argument("--channel", choices=["stable", "beta"], default="stable")
+    parser.add_argument("--channel", default=CHANNEL, metavar="stable",
+                        help="Canal stable uniquement (conservé pour compatibilité)")
     parser.add_argument("--backup", type=Path, help="ZIP local (sinon guidage ADB)")
     parser.add_argument("--version", help="Version officielle du ZIP local ; exigée hors connexion")
     parser.add_argument("--profile", help="Profil actif par défaut ; chaîne vide pour les réglages communs")
@@ -242,14 +264,20 @@ def main(argv=None):
     parser.add_argument("--dry-run", action="store_true", help="Lecture et simulation uniquement, aucun transfert ni fichier créé")
     parser.add_argument("--output", type=Path, help="Nouveau dossier privé de résultat")
     args = parser.parse_args(argv)
-    print("Outil expérimental pour SmartTube officiel : le résultat dans le lecteur n’est pas validé. "
+    if args.channel != CHANNEL:
+        parser.error(f"Canal « {args.channel} » non pris en charge : seul le canal stable (--channel stable) est disponible.")
+    if args.undo and any([args.navigation, args.autoplay, args.section]):
+        parser.error("Ne pas combiner --undo avec --navigation, --autoplay ou --section.")
+    print("Outil expérimental pour SmartTube officiel stable : le résultat dans le lecteur n’est pas validé. "
           "Cet outil ne configure pas notre APK Shorts Slider ; ses options sont dans les paramètres.")
-    package = "org.smarttube." + args.channel
+    package = PACKAGE
     adb = None
     source = args.backup
     if source:
         if args.version not in SUPPORTED:
             raise ConfigError("Indiquer --version avec un format de préférences étudié : " + ", ".join(SUPPORTED))
+        if source.stat().st_size > 200 * 1024 * 1024:
+            raise ConfigError("Sauvegarde ZIP trop volumineuse.")
         original = source.read_bytes()
     else:
         adb = Adb(args.device)
@@ -257,9 +285,14 @@ def main(argv=None):
         print("Dans SmartTube : Paramètres > Sauvegarde/restauration > Sauvegarde locale.")
         print("Créez maintenant une sauvegarde complète, puis indiquez le chemin ZIP affiché sur la TV.")
         remote = input("Chemin complet du ZIP sur la TV : ").strip()
-        if not remote.startswith(("/sdcard/", "/storage/emulated/0/")) or not remote.endswith(".zip"):
+        if (not remote.startswith(("/sdcard/", "/storage/emulated/0/")) or not remote.endswith(".zip") or
+                ".." in PurePosixPath(remote).parts or "\x00" in remote):
             raise ConfigError("Chemin ZIP externe attendu.")
-        result = subprocess.run([adb.executable, "-s", adb.serial, "exec-out", "cat " + shlex.quote(remote)], capture_output=True)
+        try:
+            result = subprocess.run([adb.executable, "-s", adb.serial, "exec-out", "cat " + shlex.quote(remote)],
+                                    capture_output=True, timeout=120)
+        except subprocess.TimeoutExpired as exc:
+            raise ConfigError("Délai ADB dépassé pendant la lecture de la sauvegarde.") from exc
         if result.returncode or not result.stdout:
             raise ConfigError("Sauvegarde inaccessible. Copier son ZIP sur le PC et utiliser --backup et --version.")
         original = result.stdout
@@ -281,7 +314,7 @@ def main(argv=None):
             args.autoplay = choice("Enchaîner automatiquement (off = boucle)", ["on", "off"], "on")
             args.section = choice("Utiliser la section actuelle comme playlist", ["on", "off"], "on")
     if args.undo:
-        changes = undo(backup, json.loads(args.undo.read_text()))
+        changes = undo(backup, json.loads(args.undo.read_text(encoding="utf-8")))
     else:
         changes = configure(backup, args.navigation, None if args.autoplay is None else args.autoplay == "on",
                             None if args.section is None else args.section == "on")
@@ -302,7 +335,7 @@ def main(argv=None):
     private_write(output / "original.zip", original)
     private_write(output / "configured.zip", backup.encode())
     private_write(output / "undo.json", json.dumps({"schema": 1, "package": package, "profile": backup.profile,
-                  "version": args.version, "source_sha256": hashlib.sha256(original).hexdigest(), "changes": changes}, indent=2).encode())
+                  "version": args.version, "source_sha256": hashlib.sha256(original).hexdigest(), "changes": changes}, indent=2).encode("utf-8"))
     print("Résultat privé : " + str(output.resolve()))
     print("Conserver original.zip et undo.json ; ces fichiers peuvent contenir des données de compte. Ne pas les publier.")
     if adb and choice("Envoyer configured.zip et ouvrir l'import officiel sur la TV ?", ["oui", "non"], "oui") == "oui":
@@ -326,3 +359,6 @@ if __name__ == "__main__":
     except (ConfigError, OSError, UnicodeError, ValueError, EOFError) as exc:
         print("Arrêt : " + str(exc), file=sys.stderr)
         sys.exit(2)
+    except KeyboardInterrupt:
+        print("\nAnnulé ; aucune modification appliquée.", file=sys.stderr)
+        sys.exit(130)

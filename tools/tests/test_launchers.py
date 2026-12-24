@@ -80,6 +80,21 @@ if [ "$SMARTTUBE_TEST_FAIL" = 1 ]; then exit 22; fi
         result = self.launch('raise SystemExit(7)\n')
         self.assertNotEqual(result.returncode, 0)
 
+    def test_stable_channel_is_forwarded_and_non_stable_channels_are_rejected_before_running(self):
+        for official in (False, True):
+            for channel_args in (['--channel', 'stable'], ['--channel=stable']):
+                with self.subTest(official=official, channel_args=channel_args):
+                    result = self.launch('import json,sys\nprint(json.dumps(sys.argv[1:]))\n',
+                                         arguments=channel_args, official=official)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(json.loads(result.stdout), ['--backup', 'fixture.zip', *channel_args])
+            for bad_args in (['--channel', 'beta'], ['--channel=beta'], ['--channel', 'all'],
+                             ['--channel=all'], ['--channel']):
+                with self.subTest(official=official, bad_args=bad_args):
+                    result = self.launch('print("MUST_NOT_RUN")\n', arguments=bad_args, official=official)
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertNotIn('MUST_NOT_RUN', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()

@@ -2,7 +2,7 @@
 
 [Home](README.md) · **English** · [Français](PRIVACY.fr.md)
 
-This upstream document covers the F-Droid build only. It does not describe the Shorts Slider stable or beta APKs.
+This upstream document covers the F-Droid build only. It does not describe the Shorts Slider stable APKs.
 
 **Last Updated:** March 21, 2026
 

@@ -30,7 +30,7 @@ Native preferences exist in the reviewed sources, but the reported Fire TV trial
 
 ## Downloads and upgrades
 
-[Latest stable](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases/latest) · [Beta and all releases](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases)
+**[Latest stable](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases/latest)** · [All releases](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases)
 
 **Guided PC installation:** [paste one ADB command](install.md) · [read the full script](../tools/install_slider.py). It installs our stable APK, detects the architecture and does not launch the app.
 
@@ -45,20 +45,20 @@ The hardware’s marketing name is not sufficient: a 64-bit device can run a 32-
 
 ### Install and update
 
-The Android package IDs are `org.smarttube.stable` and `org.smarttube.beta`. Shorts Slider updates use the release certificate listed below. An update with the same package ID and signature preserves data: **do not uninstall the app to update it**. Keep a recent backup.
+The Android package ID is `org.smarttube.stable`. Shorts Slider updates use the release certificate listed below. An update with the same package ID and signature preserves data: **do not uninstall the app to update it**. Keep a recent backup.
 
 ### If you use the official app
 
-Official APKs have the same package ID but a different signing key, so the same channel cannot coexist or be directly replaced. Official settings and the script are not a validated way to obtain Shorts Slider behavior; see [their limitations](official-settings.md).
+Official stable APKs have the same package ID (`org.smarttube.stable`) but a different signing key, so they cannot coexist or directly replace each other. Official settings and the script are not a validated way to obtain Shorts Slider behavior; see [their limitations](official-settings.md).
 
-If migrating, make a complete backup, copy it to your PC, check that the ZIP is readable and keep account files private. Download and verify the replacement APK before any uninstall. Debug-signed installations also require a separate migration; the project does not promise a direct update in that case. See the [migration guide](migration.md).
+If migrating, make a complete backup, copy it to your PC, check that the ZIP is readable and keep account files private. Switching from another package ID or a different signing key (official or debug) to `org.smarttube.stable` does not transfer data automatically; see the [migration guide](migration.md).
 
 ## Releases with traceable sources
 
-- Two channels: stable and beta are built from their **exact official tags**, pinned submodules and versioned patches.
+- Stable channel only: each release is built from its **exact official stable tag**, pinned submodules and versioned patches.
 - The workflow checks every six hours and blocks publication on incompatible source changes; it never forces a merge from `master`.
 - Identical failures are not repeatedly retried: a new source, patch revision or manual retry is required.
-- Checks cover versions, package IDs, native architectures, signatures and update URLs before publication.
+- Checks cover versions, package ID, native architectures, signature and update URLs before publication.
 - Releases include `build-info.json`, `SHA256SUMS` and links to actual VirusTotal reports when available. **The workflow does not invent a clean score.**
 
 ### Signing certificate
@@ -69,7 +69,7 @@ SHA-256 fingerprint:
 80a1a2db29be237b85486957804c21ddfa1a6c0371b93f2bd293e134aa138838
 ```
 
-Automatic publication does not guarantee compatibility with all future upstream changes. Device testing remains useful, especially for beta builds.
+Automatic publication does not guarantee compatibility with all future upstream changes. Device testing remains useful.
 
 ## Development and contributions
 

@@ -199,7 +199,7 @@ public class VideoLoaderController extends BasePlayerController {
                     if (getPlayerTweaksData().isPlayerUiOnNextEnabled() && getPlayer() != null) {
                         getPlayer().showOverlay(true);
                     }
-                } else {
+                } else if (automatic || isAtPlaybackEnd()) {
                     stopPlayback();
                 }
             });
@@ -304,7 +304,7 @@ public class VideoLoaderController extends BasePlayerController {
         // Fix no progress on next video (the engine may still buffering a bit)
         //getPlayer().showProgressBar(true);
         Utils.post(mShowProgressBar);
-        Observable<PreparedShort> prepared = canPrepareShorts() ?
+        Observable<PreparedShort> prepared = video.isShorts() && canPrepareShorts() ?
                 mNextVideoPreloader.consume(video.videoId) : null;
         if (prepared == null) {
             mNextVideoPreloader.reset();
@@ -552,6 +552,12 @@ public class VideoLoaderController extends BasePlayerController {
                 Log.e(TAG, "Undetected repeat mode " + playbackMode);
                 break;
         }
+    }
+
+    private boolean isAtPlaybackEnd() {
+        PlaybackView player = getPlayer();
+        return player != null && player.getDurationMs() > 0 &&
+                player.getPositionMs() >= player.getDurationMs() - 100;
     }
 
     private void stopPlayback() {

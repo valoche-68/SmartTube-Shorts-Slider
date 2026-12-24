@@ -269,6 +269,42 @@ public class ShortsPreparationLifecycleTest {
         fixture.presenter.onFinish();
     }
 
+    @Test public void regularVideoResetsPreparedShortWithoutConsumingOrLoggingMiss() throws Exception {
+        List<String> events = new ArrayList<>();
+        set(controller, "mNextVideoPreloader", new NextVideoPreloader<>(id -> {
+            preparations.incrementAndGet();
+            return pending;
+        }, () -> 0, value -> true, (event, elapsedMs) -> events.add(event)));
+
+        // Pending Short preparation is cancelled without consume_* events when opening a regular video.
+        startPreparation();
+        assertTrue(pending.hasObservers());
+        Video regular = video("regular");
+        regular.isShorts = false;
+        current = regular;
+        loadFormats(controller, regular);
+        assertFalse(pending.hasObservers());
+        assertEquals(1, foreground.get());
+        assertEquals(java.util.Arrays.asList("prepare_start", "prepare_cancel"), events);
+
+        // Even a ready prepared Short with the same videoId is cleared rather than consumed by a regular video.
+        events.clear();
+        pending = PublishSubject.create();
+        current = video("current");
+        startPreparation();
+        Constructor<?> constructor = PreparedShort.class.getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
+        pending.onNext((PreparedShort) constructor.newInstance(format("next"),
+                "prepared-nonce", YouTubeSignInService.instance().getSelectedAccount()));
+        Video regularSameId = video("next");
+        regularSameId.isShorts = false;
+        current = regularSameId;
+        loadFormats(controller, regularSameId);
+        assertEquals(2, foreground.get());
+        assertEquals(java.util.Arrays.asList("prepare_start", "prepare_ready"), events);
+        controller.onFinish();
+    }
+
     private class PresenterFixture {
         final PlaybackPresenter presenter;
         final VideoLoaderController loader;

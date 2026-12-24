@@ -40,9 +40,9 @@ sh -c 's=$(curl -fsSL https://raw.githubusercontent.com/valoche-68/SmartTube-Sho
 & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/valoche-68/SmartTube-Shorts-Slider/main/tools/start.ps1').Content)) --official-settings
 ```
 
-The explicit `--official-settings` mode is required: without it, the launcher installs our APK. The command retrieves the launcher from this repository. After checking and, if needed, installing prerequisites, it downloads `configure_shorts.py` into a temporary folder. The menu keeps access to keyboard input. A failed download never executes an incomplete file. The temporary folder is removed on exit without removing private backups. Git is not required; PowerShell execution policy is unchanged.
+The explicit `--official-settings` mode is required: without it, the launcher installs our stable APK. The command retrieves the launcher from this repository. After checking and, if needed, installing prerequisites, it downloads `configure_shorts.py` into a temporary folder. The menu keeps access to keyboard input. A failed download never executes an incomplete file. The temporary folder is removed on exit without removing private backups. Git is not required; PowerShell execution policy is unchanged.
 
-Append `--help` for help or `--channel beta` for the beta channel. Other script options work the same way.
+Append `--help` for help (or `--channel stable`, kept for compatibility; only the stable channel is supported). Other script options work the same way.
 
 With a local checkout, `sh tools/start.sh --official-settings` or `& ([scriptblock]::Create((Get-Content -Raw .\tools\start.ps1))) --official-settings` provides the same prerequisite installation. To run only the local script with prerequisites already installed:
 
@@ -60,7 +60,7 @@ If ADB was just installed, open a new terminal before using `adb connect`. With 
 
 ## Guided workflow
 
-1. The script checks the installed version. The preference formats reviewed in source are **32.68 stable and beta (Android code 2458)** and **32.56 stable and beta (2446)**. This does not validate player behavior or the complete TV workflow. Unknown versions are rejected; read [this approach’s limitations](official-settings.md) before proceeding. Our APK’s guide does not validate official-app settings.
+1. The script checks the installed version. The preference formats reviewed in source are **32.68 stable (Android code 2458)** and **32.56 stable (2446)**. This does not validate player behavior or the complete TV workflow. Unknown versions are rejected; read [this approach’s limitations](official-settings.md) before proceeding. Our APK’s guide does not validate official-app settings.
 2. Create a **new complete backup** under Settings → Backup/restore → Local backup. Give the script the ZIP’s full path shown on the TV. Locations vary by Android version; an old backup is never silently selected.
 3. Choose navigation, autoplay and section-playlist settings, or inspect current values. The active profile is used; `--profile NAME` selects an existing profile.
 4. Read the summary. Enabling autoplay disables Shorts looping and may select the global “next video” playback mode, which also affects long videos.

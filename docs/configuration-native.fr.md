@@ -40,9 +40,9 @@ sh -c 's=$(curl -fsSL https://raw.githubusercontent.com/valoche-68/SmartTube-Sho
 & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing -Uri 'https://raw.githubusercontent.com/valoche-68/SmartTube-Shorts-Slider/main/tools/start.ps1').Content)) --official-settings
 ```
 
-Le mode explicite `--official-settings` est indispensable : sans cette option, le lanceur installe notre APK. La commande récupère le lanceur de ce dépôt. Après vérification et installation éventuelle des prérequis, celui-ci télécharge `configure_shorts.py` dans un dossier temporaire. Le menu garde l’accès au clavier. Si le téléchargement échoue, aucun fichier incomplet n’est exécuté. Le dossier temporaire est supprimé à la fermeture, sans supprimer les sauvegardes privées. Git n’est pas nécessaire ; les règles d’exécution de PowerShell restent inchangées.
+Le mode explicite `--official-settings` est indispensable : sans cette option, le lanceur installe notre APK stable. La commande récupère le lanceur de ce dépôt. Après vérification et installation éventuelle des prérequis, celui-ci télécharge `configure_shorts.py` dans un dossier temporaire. Le menu garde l’accès au clavier. Si le téléchargement échoue, aucun fichier incomplet n’est exécuté. Le dossier temporaire est supprimé à la fermeture, sans supprimer les sauvegardes privées. Git n’est pas nécessaire ; les règles d’exécution de PowerShell restent inchangées.
 
-Pour obtenir l’aide ou utiliser la bêta, on peut ajouter `--help` ou `--channel beta` à la fin de la commande. Les autres options du script fonctionnent de la même manière.
+Ajoutez `--help` pour afficher l’aide (ou `--channel stable`, conservé par compatibilité ; seul le canal stable est pris en charge). Les autres options du script fonctionnent de la même manière.
 
 Si le projet est déjà présent sur le PC, `sh tools/start.sh --official-settings` ou `& ([scriptblock]::Create((Get-Content -Raw .\tools\start.ps1))) --official-settings` proposent la même installation automatique. Pour lancer uniquement le script local, avec les prérequis déjà installés :
 
@@ -60,7 +60,7 @@ Si ADB vient d’être installé, ouvrir un nouveau terminal avant d’utiliser 
 
 ## Parcours guidé
 
-1. Le script contrôle la version installée. Les formats de préférences étudiés dans les sources sont ceux de **32.68 stable et bêta (code Android 2458)** et **32.56 stable et bêta (2446)**. Cela ne valide pas le fonctionnement dans le lecteur ni le parcours complet sur TV. Il refuse une version inconnue ; consulter [les limites de cette piste](official-settings.fr.md) avant de poursuivre. Le guide de notre APK ne valide pas les réglages de l’officiel.
+1. Le script contrôle la version installée. Les formats de préférences étudiés dans les sources sont ceux de **32.68 stable (code Android 2458)** et **32.56 stable (2446)**. Cela ne valide pas le fonctionnement dans le lecteur ni le parcours complet sur TV. Il refuse une version inconnue ; consulter [les limites de cette piste](official-settings.fr.md) avant de poursuivre. Le guide de notre APK ne valide pas les réglages de l’officiel.
 2. Créer une **nouvelle sauvegarde complète** avec Paramètres → Sauvegarde/restauration → Sauvegarde locale. Indiquer au script le chemin complet du ZIP affiché sur la TV. Les emplacements varient selon Android ; aucune ancienne sauvegarde n'est choisie silencieusement.
 3. Choisir navigation, lecture automatique et playlist de section, ou consulter les réglages. Le profil actif est utilisé ; `--profile NOM` permet de choisir un profil déjà présent.
 4. Lire le récapitulatif. Activer l'automatique désactive la boucle Shorts et peut sélectionner le mode global « vidéo suivante », qui s'applique également aux vidéos longues.

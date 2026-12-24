@@ -80,18 +80,9 @@ class ApplyMediaPatchBuildMetadataTest(unittest.TestCase):
             media.patch_for_head(shared_config, 'tag-3299', {'channel': 'stable', 'media_commit': 'tag-3299'}),
             'mediaservice.patch',
         )
-        self.assertEqual(
-            media.patch_for_head(shared_config, 'tag-3299', {'channel': 'beta', 'media_commit': 'tag-3299'}),
-            'mediaservice-beta.patch',
-        )
-        self.assertEqual(
-            media.patch_for_head(distinct_config, 'beta-3268', {'channel': 'beta', 'media_commit': 'beta-3268'}),
-            'mediaservice-beta.patch',
-        )
-        self.assertEqual(
-            media.patch_for_head(legacy_config, 'legacy-3256', {'channel': 'beta', 'media_commit': 'legacy-3256'}),
-            'mediaservice.patch',
-        )
+        for config in (shared_config, distinct_config, legacy_config):
+            with self.assertRaisesRegex(RuntimeError, 'channel'):
+                media.patch_for_head(config, 'tag-3299', {'channel': 'beta', 'media_commit': 'tag-3299'})
 
     def test_build_metadata_refuses_mismatched_head_even_when_head_matches_config(self):
         config = {'media_base_commit': 'base-3297', 'media_beta_base_commit': 'base-3297'}
@@ -111,32 +102,31 @@ class ApplyMediaPatchBuildMetadataTest(unittest.TestCase):
 
     def test_main_applies_and_stays_idempotent_with_valid_build_metadata(self):
         config = {'media_base_commit': 'base-3297', 'media_beta_base_commit': 'base-3297'}
-        for channel, expected in [('stable', 'mediaservice.patch'), ('beta', 'mediaservice-beta.patch')]:
-            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                write_fork_files(root, config, build={'channel': channel, 'media_commit': 'tag-3299'})
-                with patch.object(media, 'ROOT', root), \
-                     patch.object(media.subprocess, 'check_output', return_value='tag-3299\n'), \
-                     patch.object(media.subprocess, 'run', side_effect=[SimpleNamespace(returncode=1),
-                                                                        SimpleNamespace(returncode=0),
-                                                                        SimpleNamespace(returncode=0)]) as run:
-                    media.main()
-                    self.assertEqual(run.call_count, 3)
-                    self.assertEqual(run.call_args_list[-1].args[0][-1], str(root / 'fork' / expected))
-                stdout = io.StringIO()
-                with patch.object(media, 'ROOT', root), \
-                     patch.object(media.subprocess, 'check_output', return_value='tag-3299\n'), \
-                     patch.object(media.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as run, \
-                     contextlib.redirect_stdout(stdout):
-                    media.main()
-                    self.assertEqual(run.call_count, 1)
-                self.assertIn('Media patch already applied: ' + expected, stdout.getvalue())
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            write_fork_files(root, config, build={'channel': 'stable', 'media_commit': 'tag-3299'})
+            with patch.object(media, 'ROOT', root), \
+                 patch.object(media.subprocess, 'check_output', return_value='tag-3299\n'), \
+                 patch.object(media.subprocess, 'run', side_effect=[SimpleNamespace(returncode=1),
+                                                                    SimpleNamespace(returncode=0),
+                                                                    SimpleNamespace(returncode=0)]) as run:
+                media.main()
+                self.assertEqual(run.call_count, 3)
+                self.assertEqual(run.call_args_list[-1].args[0][-1], str(root / 'fork' / 'mediaservice.patch'))
+            stdout = io.StringIO()
+            with patch.object(media, 'ROOT', root), \
+                 patch.object(media.subprocess, 'check_output', return_value='tag-3299\n'), \
+                 patch.object(media.subprocess, 'run', return_value=SimpleNamespace(returncode=0)) as run, \
+                 contextlib.redirect_stdout(stdout):
+                media.main()
+                self.assertEqual(run.call_count, 1)
+            self.assertIn('Media patch already applied: mediaservice.patch', stdout.getvalue())
 
-    def test_main_supports_legacy_beta_tag_without_separate_beta_media_patch(self):
+    def test_main_supports_legacy_stable_tag_without_separate_beta_media_patch(self):
         config = {'media_base_commit': 'legacy-3256'}
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            write_fork_files(root, config, beta_patch=None, build={'channel': 'beta', 'media_commit': 'legacy-3256'})
+            write_fork_files(root, config, beta_patch=None, build={'channel': 'stable', 'media_commit': 'legacy-3256'})
             with patch.object(media, 'ROOT', root), \
                  patch.object(media.subprocess, 'check_output', return_value='legacy-3256\n'), \
                  patch.object(media.subprocess, 'run', side_effect=[SimpleNamespace(returncode=1),
@@ -186,7 +176,7 @@ class ApplyMediaPatchBuildMetadataTest(unittest.TestCase):
             root = Path(temp)
             write_fork_files(root, config, beta_patch=None)
             (root / 'fork/build.json').write_text(json.dumps({
-                'channel': 'beta',
+                'channel': 'stable',
                 'media_commit': 'tag-3299',
                 'patch_sha256': '0' * 64,
             }))
@@ -269,20 +259,15 @@ class ApplyMediaPatchGitIntegrationTest(unittest.TestCase):
         return checkout
 
     def test_real_git_tag_checkout_applies_channel_patch_and_is_idempotent(self):
-        for channel, expected_line, expected_patch in [
-            ('stable', 'patched=stable', 'mediaservice.patch'),
-            ('beta', 'patched=beta', 'mediaservice-beta.patch'),
-        ]:
-            with self.subTest(channel=channel):
-                checkout = self.create_checkout('tag-' + channel, pin_commit=self.tag_commit, channel=channel)
-                with patch.object(media, 'ROOT', checkout):
-                    media.main()
-                    self.assertIn(expected_line, (checkout / 'MediaServiceCore/service.txt').read_text())
-                    stdout = io.StringIO()
-                    with contextlib.redirect_stdout(stdout):
-                        media.main()
-                    self.assertIn('Media patch already applied: ' + expected_patch, stdout.getvalue())
-                    self.assertIn(expected_line, (checkout / 'MediaServiceCore/service.txt').read_text())
+        checkout = self.create_checkout('tag-stable', pin_commit=self.tag_commit, channel='stable')
+        with patch.object(media, 'ROOT', checkout):
+            media.main()
+            self.assertIn('patched=stable', (checkout / 'MediaServiceCore/service.txt').read_text())
+            stdout = io.StringIO()
+            with contextlib.redirect_stdout(stdout):
+                media.main()
+            self.assertIn('Media patch already applied: mediaservice.patch', stdout.getvalue())
+            self.assertIn('patched=stable', (checkout / 'MediaServiceCore/service.txt').read_text())
 
     def test_real_git_tag_checkout_rejects_pinned_submodule_mismatch(self):
         checkout = self.create_checkout(

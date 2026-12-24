@@ -53,9 +53,10 @@ class PublicationRecoveryTest(unittest.TestCase):
         if existing is None:
             existing = {'isDraft': True}
         with patch.object(release, 'api', side_effect=AssertionError('Draft lookup must use the CLI')), patch.object(release, 'gh', side_effect=self.gh), \
-             patch.object(release, 'run'), patch.object(release, 'existing_release', return_value=existing), \
+             patch.object(release, 'run') as run, patch.object(release, 'existing_release', return_value=existing), \
              patch.object(release, 'commit_metadata'):
             release.publish(self.folder, self.info, self.assets)
+        return run
 
     def test_partial_matching_draft_resumes_only_missing_assets(self):
         self.remote['a.apk'] = self.expected['a.apk']
@@ -106,10 +107,37 @@ class PublicationRecoveryTest(unittest.TestCase):
             self.publish()
         self.assertFalse(any(args[1] in ('edit', 'upload', 'delete') for args in self.calls))
 
-    def test_already_published_release_is_never_replaced(self):
-        with self.assertRaisesRegex(RuntimeError, 'already published'):
-            self.publish({'isDraft': False})
+    def test_already_published_release_is_never_replaced_or_pushed(self):
+        with patch.object(release, 'api', side_effect=AssertionError('Draft lookup must use the CLI')), \
+             patch.object(release, 'gh', side_effect=self.gh), \
+             patch.object(release, 'run') as run, \
+             patch.object(release, 'existing_release', return_value={'isDraft': False}), \
+             patch.object(release, 'commit_metadata'):
+            with self.assertRaisesRegex(RuntimeError, 'already published'):
+                release.publish(self.folder, self.info, self.assets)
+        run.assert_not_called()
         self.assertEqual(self.calls, [])
+
+    def test_publish_rejects_beta_provenance_or_beta_assets_before_push(self):
+        bad_infos = [
+            dict(self.info, channel='beta', upstream_tag='32.56', tag='v32.56-beta-slider'),
+            dict(self.info, upstream_tag='32.56'),
+            dict(self.info, tag='v32.56-beta-slider'),
+        ]
+        for bad_info in bad_infos:
+            with self.subTest(bad_info=bad_info), \
+                 patch.object(release, 'run', side_effect=AssertionError('Must not push')), \
+                 patch.object(release, 'gh', side_effect=AssertionError('Must not call gh')), \
+                 patch.object(release, 'existing_release', side_effect=AssertionError('Must reject before lookup')):
+                with self.assertRaises(RuntimeError):
+                    release.publish(self.folder, bad_info, self.assets)
+
+        (self.assets / 'smarttube_beta.json').write_text('{}\n')
+        with patch.object(release, 'run', side_effect=AssertionError('Must not push')), \
+             patch.object(release, 'gh', side_effect=AssertionError('Must not call gh')), \
+             patch.object(release, 'existing_release', side_effect=AssertionError('Must reject beta assets')):
+            with self.assertRaisesRegex(RuntimeError, 'Forbidden beta asset'):
+                release.publish(self.folder, self.info, self.assets)
 
     def test_scan_dispatch_failure_keeps_verified_publication_successful(self):
         original = self.gh
@@ -130,6 +158,11 @@ class PublicationRecoveryTest(unittest.TestCase):
             self.assertEqual(release.verify_remote_assets(self.info['tag'], self.assets, require_complete=False), set())
         gh.assert_called_once_with('release', 'view', self.info['tag'], '--repo', release.REPO,
                                    '--json', 'assets,isDraft')
+
+    def test_verify_remote_assets_rejects_already_published_release(self):
+        with patch.object(release, 'gh', return_value=json.dumps({'isDraft': False, 'assets': []})):
+            with self.assertRaisesRegex(RuntimeError, 'already published'):
+                release.verify_remote_assets(self.info['tag'], self.assets, require_complete=False)
 
     def test_unfinished_asset_is_rejected(self):
         with patch.object(release, 'gh', return_value=json.dumps({'isDraft': True, 'assets': [{'name': 'a.apk', 'state': 'starter'}]})):
@@ -166,6 +199,32 @@ class AutomationDraftRecoveryTest(unittest.TestCase):
             self.assertEqual(verify.call_count, 4)
             publish.assert_called_once_with(folder, info, assets)
 
+    def test_retained_draft_rejects_incomplete_apks_or_path_traversal_before_verify(self):
+        bad_records = [
+            ('too-few', [dict(file='armeabi-v7a.apk', sha256='ok', architectures=['armeabi-v7a'])]),
+            ('path-traversal', [dict(file='../evil.apk', sha256='ok', architectures=[arch]) for arch in release.ARCHES]),
+        ]
+        for label, records in bad_records:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
+                root = Path(temp)
+                folder = root / 'release-build' / 'stable'
+                assets = folder / 'release_assets'
+                assets.mkdir(parents=True)
+                tag = 'v32.56-stable-slider'
+                info = dict(patch_sha256='patch', upstream_commit='source', upstream_tag='32.56s', channel='stable',
+                            version_name='32.56-slider.' + str(release.CONFIG['revision']),
+                            version_code=244600 + release.CONFIG['revision'], tag=tag, apks=records)
+                (assets / 'build-info.json').write_text(json.dumps(info))
+                with patch.object(release, 'ROOT', root), patch.object(release, 'latest', return_value='32.56s'), \
+                     patch.object(release, 'gh', return_value='source'), patch.object(release, 'patch_digest', return_value='patch'), \
+                     patch.object(release, 'existing_revision_tags', return_value={}), \
+                     patch.object(release, 'existing_release', return_value={'isDraft': True}), \
+                     patch.object(release, 'state_read', return_value=({}, 'state-sha')), patch.object(release, 'state_write'), \
+                     patch.object(release, 'verify_apk') as verify, patch.object(release, 'publish') as publish:
+                    with self.assertRaises(SystemExit):
+                        release.automate(['stable'], retry=True)
+                verify.assert_not_called()
+                publish.assert_not_called()
 
     def assert_missing_runner_recovery(self, existing):
         with tempfile.TemporaryDirectory() as temp:
@@ -206,8 +265,8 @@ class ExactTagRebuildTest(unittest.TestCase):
         self.addCleanup(self.temp.cleanup)
         self.root = Path(self.temp.name)
         self.folder = self.root / 'recovered'
-        self.tag = 'v32.56-beta-slider'
-        self.info = dict(channel='beta', upstream_tag='32.56', upstream_commit='upstream-source',
+        self.tag = 'v32.56-stable-slider'
+        self.info = dict(channel='stable', upstream_tag='32.56s', upstream_commit='upstream-source',
                          tag=self.tag, patch_sha256='patch', media_commit='pinned-media',
                          version_name='32.56-slider.' + str(release.CONFIG['revision']),
                          version_code=244600 + release.CONFIG['revision'])
@@ -231,7 +290,7 @@ class ExactTagRebuildTest(unittest.TestCase):
         with patch.object(release, 'ROOT', self.root), patch.object(release, 'patch_digest', return_value='patch'), \
              patch.object(release, 'existing_tag_commit', return_value='existing-immutable-commit'), \
              patch.object(release, 'run', side_effect=self.git_run), patch.object(release, 'configure_build_environment') as environment:
-            info = release.recover_from_tag('beta', '32.56', 'upstream-source', self.tag, self.folder)
+            info = release.recover_from_tag('stable', '32.56s', 'upstream-source', self.tag, self.folder)
         return info, environment
 
     def test_rebuild_uses_existing_commit_pinned_submodule_and_media_patch_without_new_commit(self):
@@ -239,10 +298,25 @@ class ExactTagRebuildTest(unittest.TestCase):
         self.assertEqual(info['source_commit'], 'existing-immutable-commit')
         self.assertTrue(any(command[:3] == ('git', 'submodule', 'update') for command in self.commands))
         self.assertEqual(sum(command[:2] == ('git', 'apply') for command in self.commands), 2)
-        selected = self.root / 'fork' / release.media_patch_name('beta')
+        selected = self.root / 'fork' / 'mediaservice.patch'
+        self.assertEqual(release.media_patch_name('stable'), 'mediaservice.patch')
         self.assertEqual([command[-1] for command in self.commands if command[:2] == ('git', 'apply')], [selected, selected])
         self.assertFalse(any(command[1] in ('commit', 'push', 'tag') for command in self.commands))
         environment.assert_called_once_with(self.folder)
+
+    def test_recover_refuses_beta_channel_non_stable_tag_and_beta_target_before_git(self):
+        cases = [
+            ('beta', '32.56', 'v32.56-beta-slider'),
+            ('all', '32.56s', 'v32.56-stable-slider'),
+            ('stable', '32.56', 'v32.56-stable-slider'),
+            ('stable', '32.56s', 'v32.56-beta-slider'),
+        ]
+        for channel, upstream_tag, target in cases:
+            with self.subTest(channel=channel, upstream_tag=upstream_tag, target=target), \
+                 patch.object(release, 'existing_tag_commit', side_effect=AssertionError('Must reject before lookup')), \
+                 patch.object(release, 'run', side_effect=AssertionError('Must reject before git')):
+                with self.assertRaises(RuntimeError):
+                    release.recover_from_tag(channel, upstream_tag, 'upstream-source', target, self.folder)
 
     def test_different_patch_digest_stops_recovery_before_signing(self):
         self.info['patch_sha256'] = 'different-code'
@@ -259,7 +333,7 @@ class ExactTagRebuildTest(unittest.TestCase):
 
     def test_hotfix_tag_recovery_preserves_exact_hotfix_tag_and_rejects_base_tag_mismatch(self):
         rev = release.CONFIG['revision']
-        hotfix_tag = f'v32.56-beta-slider.{rev}'
+        hotfix_tag = f'v32.56-stable-slider.{rev}'
         self.tag = hotfix_tag
         self.info['tag'] = hotfix_tag
         info, environment = self.recover()
@@ -268,7 +342,7 @@ class ExactTagRebuildTest(unittest.TestCase):
         environment.assert_called_once_with(self.folder)
 
         self.folder = self.root / 'recovered-mismatch'
-        self.info['tag'] = 'v32.56-beta-slider'
+        self.info['tag'] = 'v32.56-stable-slider'
         with self.assertRaisesRegex(RuntimeError, 'different sources'):
             self.recover()
 
@@ -322,6 +396,13 @@ class StateRecoveryTest(unittest.TestCase):
         self.assertEqual(run.call_args.args[0][-1],
                          f'repos/{release.REPO}/contents/.github/release-state.json?ref=main')
 
+    def test_state_read_rejects_non_object_json(self):
+        response = json.dumps({'sha': 'state-sha', 'content': base64.b64encode(b'[]').decode()})
+        result = subprocess.CompletedProcess(['gh'], 0, stdout=response, stderr='')
+        with patch.object(release.subprocess, 'run', return_value=result):
+            with self.assertRaisesRegex(RuntimeError, 'JSON object'):
+                release.state_read()
+
     def test_initial_state_write_never_creates_another_branch(self):
         with patch.object(release, 'gh', return_value='created') as gh:
             release.state_write(self.state, None)
@@ -345,7 +426,7 @@ class StateRecoveryTest(unittest.TestCase):
         self.assertEqual(gh.call_args_list[0], gh.call_args_list[1])
 
     def test_concurrent_state_change_is_preserved(self):
-        other = {'beta:new-source:patch': {'status': 'published'}}
+        other = {'stable:new-source:patch': {'status': 'published'}}
         with patch.object(release, 'gh', side_effect=self.error) as gh, \
              patch.object(release, 'state_read', return_value=(other, 'concurrent-sha')):
             with self.assertRaisesRegex(RuntimeError, 'concurrently'):
@@ -365,7 +446,8 @@ class HotfixRevisionTest(unittest.TestCase):
                         patch_sha='patch-7', upstream_commit='upstream-3299', tag=None,
                         certificate_sha256=None):
         version = upstream_tag.removesuffix('s')
-        base_code = 2489 if version == '32.99' else (2491 if version == '33.01' else 2446)
+        base_codes = {'32.99': 2489, '33.01': 2491, '32.68': 2468}
+        base_code = base_codes.get(version, 2446)
         return dict(
             channel=channel,
             upstream_tag=upstream_tag,
@@ -380,7 +462,7 @@ class HotfixRevisionTest(unittest.TestCase):
     def make_gh_handler(self, downloads, source='upstream-3299'):
         def fake_gh(*args):
             if args[:2] == ('api', f'repos/{release.UPSTREAM}/commits/32.99s') or \
-               args[:2] == ('api', f'repos/{release.UPSTREAM}/commits/32.99') or \
+               args[:2] == ('api', f'repos/{release.UPSTREAM}/commits/32.68s') or \
                args[:2] == ('api', f'repos/{release.UPSTREAM}/commits/32.56s') or \
                args[:2] == ('api', f'repos/{release.UPSTREAM}/commits/33.01s'):
                 return source
@@ -394,36 +476,35 @@ class HotfixRevisionTest(unittest.TestCase):
         return fake_gh
 
     def test_higher_revision_publishes_hotfix_without_overwriting_existing_base_tag(self):
-        for channel, upstream_tag in (('stable', '32.99s'), ('beta', '32.99')):
-            with self.subTest(channel=channel), tempfile.TemporaryDirectory() as temp:
-                root = Path(temp)
-                folder = root / 'release-build' / channel
-                assets = folder / 'release_assets'
-                base_tag = release.public_tag(upstream_tag, channel)
-                hotfix_tag = release.public_tag(upstream_tag, channel, 8)
-                base_info = self.make_build_info(channel=channel, upstream_tag=upstream_tag, revision=7, patch_sha='patch-7', tag=base_tag)
-                prepared_info = self.make_build_info(channel=channel, upstream_tag=upstream_tag, revision=8, patch_sha='patch-8', tag=hotfix_tag)
-                releases = {base_tag: {'isDraft': False}}
-                written_states = []
-                with patch.object(release, 'ROOT', root), patch.dict(release.CONFIG, {'revision': 8}), \
-                     patch.object(release, 'latest', return_value=upstream_tag), \
-                     patch.object(release, 'gh', side_effect=self.make_gh_handler({base_tag: {'build-info.json': base_info}})), \
-                     patch.object(release, 'patch_digest', return_value='patch-8'), \
-                     patch.object(release, 'existing_revision_tags', return_value={}), \
-                     patch.object(release, 'existing_release', side_effect=lambda t: releases.get(t)), \
-                     patch.object(release, 'existing_tag_commit', return_value=None), \
-                     patch.object(release, 'state_read', return_value=({}, 'state-sha')), \
-                     patch.object(release, 'state_write', side_effect=lambda s, sha: written_states.append(dict(s))), \
-                     patch.object(release, 'prepare', return_value=prepared_info) as prepare, \
-                     patch.object(release, 'build', return_value=assets) as build, \
-                     patch.object(release, 'publish') as publish, \
-                     patch.object(release, 'commit_metadata') as commit_metadata:
-                    release.automate([channel])
-                prepare.assert_called_once_with(channel, upstream_tag, folder, target_tag=hotfix_tag)
-                build.assert_called_once_with(folder, prepared_info)
-                publish.assert_called_once_with(folder, prepared_info, assets)
-                commit_metadata.assert_not_called()
-                self.assertEqual(written_states[-1][f'{channel}:upstream-3299:patch-8']['status'], 'published')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            folder = root / 'release-build' / 'stable'
+            assets = folder / 'release_assets'
+            base_tag = release.public_tag('32.99s', 'stable')
+            hotfix_tag = release.public_tag('32.99s', 'stable', 8)
+            base_info = self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='patch-7', tag=base_tag)
+            prepared_info = self.make_build_info(channel='stable', upstream_tag='32.99s', revision=8, patch_sha='patch-8', tag=hotfix_tag)
+            releases = {base_tag: {'isDraft': False}}
+            written_states = []
+            with patch.object(release, 'ROOT', root), patch.dict(release.CONFIG, {'revision': 8}), \
+                 patch.object(release, 'latest', return_value='32.99s'), \
+                 patch.object(release, 'gh', side_effect=self.make_gh_handler({base_tag: {'build-info.json': base_info}})), \
+                 patch.object(release, 'patch_digest', return_value='patch-8'), \
+                 patch.object(release, 'existing_revision_tags', return_value={}), \
+                 patch.object(release, 'existing_release', side_effect=lambda t: releases.get(t)), \
+                 patch.object(release, 'existing_tag_commit', return_value=None), \
+                 patch.object(release, 'state_read', return_value=({}, 'state-sha')), \
+                 patch.object(release, 'state_write', side_effect=lambda s, sha: written_states.append(dict(s))), \
+                 patch.object(release, 'prepare', return_value=prepared_info) as prepare, \
+                 patch.object(release, 'build', return_value=assets) as build, \
+                 patch.object(release, 'publish') as publish, \
+                 patch.object(release, 'commit_metadata') as commit_metadata:
+                release.automate(['stable'])
+            prepare.assert_called_once_with('stable', '32.99s', folder, target_tag=hotfix_tag)
+            build.assert_called_once_with(folder, prepared_info)
+            publish.assert_called_once_with(folder, prepared_info, assets)
+            commit_metadata.assert_not_called()
+            self.assertEqual(written_states[-1]['stable:upstream-3299:patch-8']['status'], 'published')
 
     def test_second_hotfix_uses_revision_9_without_touching_base_or_revision_8(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -552,6 +633,31 @@ class HotfixRevisionTest(unittest.TestCase):
                 self.assertEqual(len(committed), 1)
                 self.assertEqual(committed[0][0], 'stable')
 
+    def test_workflow_dispatch_non_retry_reconciles_published_release_idempotently_when_state_missing(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base_tag = 'v32.99-stable-slider'
+            base_info = self.make_build_info(revision=7, patch_sha='patch-7', tag=base_tag)
+            committed = []
+            written = []
+            with patch.object(release, 'ROOT', Path(temp)), patch.dict(release.CONFIG, {'revision': 7}), \
+                 patch.dict('os.environ', {'GITHUB_EVENT_NAME': 'workflow_dispatch'}, clear=False), \
+                 patch.object(release, 'latest', return_value='32.99s'), \
+                 patch.object(release, 'gh', side_effect=self.make_gh_handler({base_tag: {'build-info.json': base_info, 'smarttube_stable.json': '{"ota": 7}'}})), \
+                 patch.object(release, 'patch_digest', return_value='patch-7'), \
+                 patch.object(release, 'existing_revision_tags', return_value={}), \
+                 patch.object(release, 'existing_release', return_value={'isDraft': False}), \
+                 patch.object(release, 'state_read', return_value=({}, 'state-sha')), \
+                 patch.object(release, 'state_write', side_effect=lambda s, sha: written.append(dict(s))), \
+                 patch.object(release, 'prepare') as prepare, patch.object(release, 'build') as build, \
+                 patch.object(release, 'publish') as publish, \
+                 patch.object(release, 'commit_metadata', side_effect=lambda d, ch: committed.append(ch)):
+                release.automate(['stable'], retry=False)
+            prepare.assert_not_called()
+            build.assert_not_called()
+            publish.assert_not_called()
+            self.assertEqual(committed, ['stable'])
+            self.assertEqual(written[-1]['stable:upstream-3299:patch-7']['status'], 'published')
+
     def test_hotfix_draft_recovery_reuses_retained_build_or_recovers_exact_hotfix_tag(self):
         base_tag = 'v32.99-stable-slider'
         hotfix_tag = 'v32.99-stable-slider.8'
@@ -664,10 +770,10 @@ class HotfixRevisionTest(unittest.TestCase):
              {'v32.99-stable-slider': {'isDraft': False}},
              {'v32.99-stable-slider': {'build-info.json': self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='published-7', tag='v32.99-stable-slider')}},
              {'stable:upstream-3299:published-7': {'status': 'published', 'tag': '32.99s', 'run_id': '50299430119'}}),
-            ('beta-base-rev7', 'beta', '32.99', 7, {},
-             {'v32.99-beta-slider': {'isDraft': False}},
-             {'v32.99-beta-slider': {'build-info.json': self.make_build_info(channel='beta', upstream_tag='32.99', revision=7, patch_sha='published-7', tag='v32.99-beta-slider')}},
-             {'beta:upstream-3299:published-7': {'status': 'published', 'tag': '32.99', 'run_id': '50169841964'}}),
+            ('stable-historical-target-tag', 'stable', '32.68s', 3, {},
+             {'v32.68-stable-slider': {'isDraft': False}},
+             {'v32.68-stable-slider': {'build-info.json': self.make_build_info(channel='stable', upstream_tag='32.68s', revision=3, patch_sha='published-3', tag='v32.68-stable-slider')}},
+             {'stable:upstream-3299:published-3': {'status': 'published', 'tag': 'v32.68-stable-slider', 'run_id': '39636698469'}}),
             ('stable-hotfix-rev8', 'stable', '32.99s', 8, {8: 'sha-8'},
              {'v32.99-stable-slider': {'isDraft': False}, 'v32.99-stable-slider.8': {'isDraft': False}},
              {'v32.99-stable-slider': {'build-info.json': self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='published-7', tag='v32.99-stable-slider')},
@@ -701,57 +807,105 @@ class HotfixRevisionTest(unittest.TestCase):
                 publish.assert_not_called()
                 commit_metadata.assert_not_called()
 
-    def test_scheduled_run_skips_published_stable_and_still_publishes_new_beta_version(self):
+    def test_scheduled_run_rejects_beta_channel_list_and_publishes_new_stable_by_default(self):
+        with patch.object(release, 'state_read', side_effect=AssertionError('Must reject beta before state_read')):
+            with self.assertRaisesRegex(RuntimeError, 'Unsupported release channel: beta'):
+                release.automate(['stable', 'beta'])
+
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            beta_folder = root / 'release-build' / 'beta'
-            beta_assets = beta_folder / 'release_assets'
+            stable_folder = root / 'release-build' / 'stable'
+            stable_assets = stable_folder / 'release_assets'
             state = {'stable:upstream-3299:published-7': {'status': 'published', 'tag': '32.99s', 'run_id': '50299430119'}}
-            stable_info = self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='published-7', tag='v32.99-stable-slider')
-            beta_prepared = self.make_build_info(channel='beta', upstream_tag='33.01', revision=7, patch_sha='next-patch', upstream_commit='upstream-3301', tag='v33.01-beta-slider')
+            stable_prepared = self.make_build_info(
+                channel='stable', upstream_tag='33.01s', revision=7, patch_sha='next-patch',
+                upstream_commit='upstream-3301', tag='v33.01-stable-slider'
+            )
             written = []
-
-            def fake_gh(*args):
-                if args == ('api', f'repos/{release.UPSTREAM}/commits/32.99s', '--jq', '.sha'):
-                    return 'upstream-3299'
-                if args == ('api', f'repos/{release.UPSTREAM}/commits/33.01', '--jq', '.sha'):
-                    return 'upstream-3301'
-                if args[:3] == ('release', 'download', 'v32.99-stable-slider'):
-                    directory = Path(args[args.index('--dir') + 1])
-                    (directory / 'build-info.json').write_text(json.dumps(stable_info))
-                    return ''
-                raise AssertionError(f'Unexpected gh call: {args}')
-
             with patch.object(release, 'ROOT', root), patch.dict(release.CONFIG, {'revision': 7}), \
                  patch.dict('os.environ', {'GITHUB_EVENT_NAME': 'schedule'}, clear=False), \
-                 patch.object(release, 'latest', side_effect=lambda ch: '32.99s' if ch == 'stable' else '33.01'), \
-                 patch.object(release, 'gh', side_effect=fake_gh), \
+                 patch.object(release, 'latest', return_value='33.01s') as latest, \
+                 patch.object(release, 'gh', side_effect=self.make_gh_handler({}, source='upstream-3301')), \
                  patch.object(release, 'patch_digest', return_value='next-patch'), \
                  patch.object(release, 'existing_revision_tags', return_value={}), \
-                 patch.object(release, 'existing_release', side_effect=lambda t: {'isDraft': False} if t == 'v32.99-stable-slider' else None), \
+                 patch.object(release, 'existing_release', return_value=None), \
                  patch.object(release, 'existing_tag_commit', return_value=None), \
                  patch.object(release, 'state_read', return_value=(state, 'state-sha')), \
                  patch.object(release, 'state_write', side_effect=lambda s, sha: written.append(dict(s))), \
-                 patch.object(release, 'prepare', return_value=beta_prepared) as prepare, \
-                 patch.object(release, 'build', return_value=beta_assets) as build, \
+                 patch.object(release, 'prepare', return_value=stable_prepared) as prepare, \
+                 patch.object(release, 'build', return_value=stable_assets) as build, \
                  patch.object(release, 'publish') as publish, \
                  patch.object(release, 'commit_metadata') as commit_metadata:
-                release.automate(['stable', 'beta'])
+                release.automate()
 
-            prepare.assert_called_once_with('beta', '33.01', beta_folder, target_tag='v33.01-beta-slider')
-            build.assert_called_once_with(beta_folder, beta_prepared)
-            publish.assert_called_once_with(beta_folder, beta_prepared, beta_assets)
+            latest.assert_called_once_with('stable')
+            prepare.assert_called_once_with('stable', '33.01s', stable_folder, target_tag='v33.01-stable-slider')
+            build.assert_called_once_with(stable_folder, stable_prepared)
+            publish.assert_called_once_with(stable_folder, stable_prepared, stable_assets)
             commit_metadata.assert_not_called()
             self.assertEqual(len(written), 1)
-            self.assertIn('beta:upstream-3301:next-patch', written[0])
-            self.assertNotIn('stable:upstream-3299:next-patch', written[0])
+            self.assertIn('stable:upstream-3301:next-patch', written[0])
+
+    def test_reconcile_cleans_up_downloaded_temp_dir_on_early_validation_error(self):
+        temp_dir = tempfile.TemporaryDirectory()
+        temp_path = Path(temp_dir.name)
+        self.assertTrue(temp_path.exists())
+        with self.assertRaisesRegex(RuntimeError, 'Unsupported release channel'):
+            release.reconcile_published_release(
+                'v32.99-beta-slider', 'beta', '32.99', 'upstream-3299', {}, downloaded=(temp_dir, {})
+            )
+        self.assertFalse(temp_path.exists())
+
+    def test_workflow_dispatch_non_retry_skips_updated_patches_on_published_same_revision_with_state_proof(self):
+        cases = [
+            ('stable-base-rev7', '32.99s', 7, {},
+             {'v32.99-stable-slider': {'isDraft': False}},
+             {'v32.99-stable-slider': {'build-info.json': self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='published-7', tag='v32.99-stable-slider')}},
+             {'stable:upstream-3299:published-7': {'status': 'published', 'tag': '32.99s', 'run_id': '50299430119'}}),
+            ('stable-hotfix-rev8', '32.99s', 8, {8: 'sha-8'},
+             {'v32.99-stable-slider': {'isDraft': False}, 'v32.99-stable-slider.8': {'isDraft': False}},
+             {'v32.99-stable-slider': {'build-info.json': self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='published-7', tag='v32.99-stable-slider')},
+              'v32.99-stable-slider.8': {'build-info.json': self.make_build_info(channel='stable', upstream_tag='32.99s', revision=8, patch_sha='published-8', tag='v32.99-stable-slider.8')}},
+             {'stable:upstream-3299:published-8': {'status': 'published', 'tag': '32.99s', 'run_id': '50300000000'}}),
+        ]
+        for label, upstream_tag, rev, rev_tags, releases, downloads, state in cases:
+            with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
+                state_snapshot = dict(state)
+                output = io.StringIO()
+                with patch.object(release, 'ROOT', Path(temp)), patch.dict(release.CONFIG, {'revision': rev}), \
+                     patch.dict('os.environ', {'GITHUB_EVENT_NAME': 'workflow_dispatch'}, clear=False), \
+                     patch.object(release, 'latest', return_value=upstream_tag), \
+                     patch.object(release, 'gh', side_effect=self.make_gh_handler(downloads)), \
+                     patch.object(release, 'patch_digest', return_value='next-version-patch'), \
+                     patch.object(release, 'existing_revision_tags', return_value=rev_tags), \
+                     patch.object(release, 'existing_release', side_effect=lambda t: releases.get(t)), \
+                     patch.object(release, 'state_read', return_value=(state, 'state-sha')), \
+                     patch.object(release, 'state_write') as state_write, \
+                     patch.object(release, 'prepare') as prepare, patch.object(release, 'build') as build, \
+                     patch.object(release, 'publish') as publish, \
+                     patch.object(release, 'commit_metadata') as commit_metadata, \
+                     contextlib.redirect_stdout(output):
+                    release.automate(['stable'], retry=False)
+                self.assertIn('ignoring updated patches on workflow_dispatch run', output.getvalue())
+                self.assertEqual(state, state_snapshot)
+                self.assertNotIn('stable:upstream-3299:next-version-patch', state)
+                state_write.assert_not_called()
+                prepare.assert_not_called()
+                build.assert_not_called()
+                publish.assert_not_called()
+                commit_metadata.assert_not_called()
 
     def test_manual_retry_and_inconsistencies_fail_strictly_instead_of_skipping(self):
         valid_state = {'stable:upstream-3299:published-7': {'status': 'published', 'tag': '32.99s', 'run_id': '50299430119'}}
         valid_info = self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='published-7', tag='v32.99-stable-slider')
         cases = [
-            ('manual-workflow-dispatch', 'workflow_dispatch', False, valid_state, valid_info, {'isDraft': False}),
+            ('workflow-dispatch-with-retry', 'workflow_dispatch', True, valid_state, valid_info, {'isDraft': False}),
+            ('workflow-dispatch-missing-state-proof', 'workflow_dispatch', False, {}, valid_info, {'isDraft': False}),
+            ('workflow-dispatch-wrong-certificate', 'workflow_dispatch', False, valid_state,
+             self.make_build_info(channel='stable', upstream_tag='32.99s', revision=7, patch_sha='published-7', certificate_sha256='0' * 64), {'isDraft': False}),
+            ('manual-local-absent', None, False, valid_state, valid_info, {'isDraft': False}),
             ('manual-local-unset', '', False, valid_state, valid_info, {'isDraft': False}),
+            ('non-actions-event-push', 'push', False, valid_state, valid_info, {'isDraft': False}),
             ('schedule-with-retry', 'schedule', True, valid_state, valid_info, {'isDraft': False}),
             ('missing-state-proof', 'schedule', False, {}, valid_info, {'isDraft': False}),
             ('failed-state-not-published', 'schedule', False,
@@ -772,8 +926,9 @@ class HotfixRevisionTest(unittest.TestCase):
             with self.subTest(case=label), tempfile.TemporaryDirectory() as temp:
                 written = []
                 state_copy = dict(state)
+                env_patch = {} if event_name is None else {'GITHUB_EVENT_NAME': event_name}
                 with patch.object(release, 'ROOT', Path(temp)), patch.dict(release.CONFIG, {'revision': 7}), \
-                     patch.dict('os.environ', {'GITHUB_EVENT_NAME': event_name}, clear=False), \
+                     patch.dict('os.environ', env_patch, clear=False) as env, \
                      patch.object(release, 'latest', return_value='32.99s'), \
                      patch.object(release, 'gh', side_effect=self.make_gh_handler({'v32.99-stable-slider': {'build-info.json': info}})), \
                      patch.object(release, 'patch_digest', return_value='next-version-patch'), \
@@ -784,6 +939,8 @@ class HotfixRevisionTest(unittest.TestCase):
                      patch.object(release, 'state_write', side_effect=lambda s, sha: written.append(dict(s))), \
                      patch.object(release, 'prepare') as prepare, patch.object(release, 'publish') as publish, \
                      patch.object(release, 'commit_metadata') as commit_metadata:
+                    if event_name is None:
+                        env.pop('GITHUB_EVENT_NAME', None)
                     with self.assertRaises(SystemExit):
                         release.automate(['stable'], retry=retry)
                 prepare.assert_not_called()

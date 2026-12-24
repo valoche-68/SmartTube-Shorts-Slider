@@ -3,8 +3,10 @@ package com.liskovsoft.smartyoutubetv2.common.misc;
 import android.content.Context;
 import android.os.Looper;
 import com.liskovsoft.mediaserviceinterfaces.ContentService;
+import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
+import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
 import com.liskovsoft.smartyoutubetv2.common.app.models.data.SimpleMediaItem;
@@ -46,6 +48,10 @@ public class ShortsNavigationTest {
     private List<Video> results;
     private PublishSubject<MediaGroup> page;
     private AtomicInteger requests;
+    private long positionMs;
+    private long durationMs;
+    private boolean embedPlayer;
+    private List<String> playerEvents;
 
     @Before public void setup() throws Exception {
         context = RuntimeEnvironment.getApplication();
@@ -53,6 +59,10 @@ public class ShortsNavigationTest {
         Playlist.instance().clear();
         rows = new ArrayList<>();
         results = new ArrayList<>();
+        playerEvents = new ArrayList<>();
+        positionMs = 0;
+        durationMs = 0;
+        embedPlayer = false;
         current = video("current", true);
         current.isSynced = true;
         controller = new TestSuggestions();
@@ -317,6 +327,82 @@ public class ShortsNavigationTest {
         assertTrue(results.isEmpty());
     }
 
+    @Test public void manualNextWithoutNextShortDoesNotStopPlayingVideo() throws Exception {
+        positionMs = 5_000;
+        durationMs = 30_000;
+        List<Video> opened = new ArrayList<>();
+        VideoLoaderController loader = loader(opened);
+        loader.loadNext();
+        assertTrue(opened.isEmpty());
+        assertTrue(playerEvents.isEmpty());
+    }
+
+    @Test public void automaticNextWithoutNextShortStillStopsPlaybackAndManualAtEndStopsToo() throws Exception {
+        positionMs = 5_000;
+        durationMs = 30_000;
+        List<Video> opened = new ArrayList<>();
+        PlayerTweaksData.instance(context).setShortsAutoScrollEnabled(true);
+        VideoLoaderController loader = loader(opened);
+        automaticNext(loader);
+        assertTrue(opened.isEmpty());
+        assertEquals(Arrays.asList("setPositionMs:30000", "setPlayWhenReady:false", "showSuggestions:true"), playerEvents);
+
+        playerEvents.clear();
+        positionMs = 30_000;
+        loader.loadNext();
+        assertEquals(Arrays.asList("setPositionMs:30000", "setPlayWhenReady:false", "showSuggestions:true"), playerEvents);
+    }
+
+    @Test public void failedMetadataBeforeRequestEndsImmediatelyWithoutTimeout() throws Exception {
+        current.isSynced = false;
+        MediaItemService mediaService = proxy(MediaItemService.class, (method, arguments) -> {
+            if (method.equals("getMetadataObserve")) {
+                return Observable.<MediaItemMetadata>error(new IllegalStateException("fromNullable result is null"));
+            }
+            return null;
+        });
+        field(controller, "mMediaItemService", mediaService);
+        controller.loadSuggestions(current);
+        controller.requestNextShort(results::add);
+        assertEquals(1, results.size());
+        assertNull(results.get(0));
+    }
+
+    @Test public void failedMetadataDoesNotAbortInFlightShortsContinuation() throws Exception {
+        current.isSynced = false;
+        VideoGroup source = group(current);
+        field(source, "mMediaGroup", mediaGroup("page_one"));
+        PublishSubject<MediaItemMetadata> metadata = PublishSubject.create();
+        MediaItemService mediaService = proxy(MediaItemService.class, (method, arguments) -> {
+            if (method.equals("getMetadataObserve")) {
+                return metadata;
+            }
+            return null;
+        });
+        field(controller, "mMediaItemService", mediaService);
+        controller.loadSuggestions(current);
+        controller.requestNextShort(results::add);
+        assertTrue(page.hasObservers());
+
+        metadata.onError(new IllegalStateException("fromNullable result is null"));
+        assertTrue(page.hasObservers());
+        assertTrue(results.isEmpty());
+
+        Video next = video("next", true);
+        page.onNext(mediaGroup(null, next));
+        page.onComplete();
+        assertEquals(Arrays.asList(next), results);
+    }
+
+    @Test public void embedPlayerDoesNotWaitForUnavailableMetadata() {
+        embedPlayer = true;
+        current.isSynced = false;
+        controller.loadSuggestions(current);
+        controller.requestNextShort(results::add);
+        assertEquals(1, results.size());
+        assertNull(results.get(0));
+    }
+
     private VideoLoaderController loader(List<Video> opened) throws Exception {
         VideoLoaderController loader = new VideoLoaderController() {
             @Override public PlaybackView getPlayer() { return controller.getPlayer(); }
@@ -401,10 +487,16 @@ public class ShortsNavigationTest {
                 int index = (Integer) arguments[0];
                 return index < rows.size() ? rows.get(index) : null;
             }
+            if (method.equals("getPositionMs")) return positionMs;
+            if (method.equals("getDurationMs")) return durationMs;
+            if (method.equals("setPositionMs")) playerEvents.add("setPositionMs:" + arguments[0]);
+            if (method.equals("setPlayWhenReady")) playerEvents.add("setPlayWhenReady:" + arguments[0]);
+            if (method.equals("showSuggestions")) playerEvents.add("showSuggestions:" + arguments[0]);
             return null;
         });
         @Override public PlaybackView getPlayer() { return player; }
         @Override public Video getVideo() { return current; }
         @Override public Context getContext() { return context; }
+        @Override public boolean isEmbedPlayer() { return embedPlayer; }
     }
 }

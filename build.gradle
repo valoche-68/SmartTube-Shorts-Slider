@@ -29,6 +29,15 @@ buildscript {
     }
 }
 
+// Keep upstream library flavours intact but never produce a beta APK.
+project(':smarttubetv') {
+    pluginManager.withPlugin('com.android.application') {
+        androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
+            if (variant.flavorName == 'stbeta') variant.enable = false
+        }
+    }
+}
+
 allprojects {
     repositories {
         google()

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       build_install_apk:
-        description: Build signed stable and beta APKs for validation without publishing a release
+        description: Build signed stable APKs for validation without publishing a release
         type: boolean
         default: false
 
@@ -55,7 +55,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;30.0.3' 'platforms;android-34' 'ndk;21.0.6113669'
       - name: Apply reviewed media patch
         run: python3 fork/apply_media_patch.py
-      - name: Validate both Android variants
+      - name: Validate stable Android app
         if: inputs.build_install_apk != true
         run: >-
           bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstableDebugUnitTest
@@ -64,14 +64,8 @@ jobs:
           --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest'
           :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest'
           :exoplayer-library-sabr:testStstableDebugUnitTest
-          :common:testStbetaDebugUnitTest
-          --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest'
-          --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest'
-          --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest'
-          :youtubeapi:testStbetaDebugUnitTest --tests '*ShortsIdentityTest'
-          :exoplayer-library-sabr:testStbetaDebugUnitTest
-          :smarttubetv:assembleStstableDebug :smarttubetv:assembleStbetaDebug --console=plain
-      - name: Build verified stable and beta APKs for validation
+          :smarttubetv:assembleStstableDebug --console=plain
+      - name: Build verified stable APKs for validation
         if: github.event_name == 'workflow_dispatch' && inputs.build_install_apk == true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -86,11 +80,11 @@ jobs:
           spec = importlib.util.spec_from_file_location('release', '.github/scripts/release.py')
           release = importlib.util.module_from_spec(spec)
           spec.loader.exec_module(release)
-          for channel in ('stable', 'beta'):
-              folder = Path('release-build', channel).resolve()
-              info = release.prepare(channel, release.latest(channel), folder)
-              info['validation_only'] = True
-              assets = release.build(folder, info)
+          channel = 'stable'
+          folder = Path('release-build', channel).resolve()
+          info = release.prepare(channel, release.latest(channel), folder)
+          info['validation_only'] = True
+          release.build(folder, info)
           PY
       - name: Remove temporary signing material
         if: always()
@@ -102,13 +96,6 @@ jobs:
         with:
           name: stable-device-validation
           path: release-build/stable/release_assets/
-          retention-days: 14
-      - name: Keep signed beta validation APKs
-        if: success() && github.event_name == 'workflow_dispatch' && inputs.build_install_apk == true
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
-        with:
-          name: beta-device-validation
-          path: release-build/beta/release_assets/
           retention-days: 14
       - name: Keep test reports
         if: always()
@@ -122,7 +109,4 @@ jobs:
             release-build/stable/common/build/reports/tests/
             release-build/stable/MediaServiceCore/youtubeapi/build/reports/tests/
             release-build/stable/exoplayer-amzn-2.10.6/library/sabr/build/reports/tests/
-            release-build/beta/common/build/reports/tests/
-            release-build/beta/MediaServiceCore/youtubeapi/build/reports/tests/
-            release-build/beta/exoplayer-amzn-2.10.6/library/sabr/build/reports/tests/
           retention-days: 30

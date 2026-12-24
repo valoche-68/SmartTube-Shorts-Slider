@@ -28,7 +28,8 @@ class MainStateMetadataTest(unittest.TestCase):
         self.configure(self.seed)
         (self.seed / '.github').mkdir()
         (self.seed / '.github/release-state.json').write_text('{}\n')
-        (self.seed / 'smarttube_beta.json').write_text('old metadata\n')
+        (self.seed / 'smarttube_stable.json').write_text('old metadata\n')
+        (self.seed / 'smarttube_stable2.json').write_text('old metadata\n')
         self.git(self.seed, 'add', '.')
         self.git(self.seed, 'commit', '-m', 'Initial synthetic files')
         self.remote = root / 'remote.git'
@@ -41,11 +42,13 @@ class MainStateMetadataTest(unittest.TestCase):
         self.state = {'stable:source:patch': {'status': 'published'}}
         (self.writer / '.github/release-state.json').write_text(json.dumps(self.state))
         self.git(self.writer, 'add', '.github/release-state.json')
-        self.git(self.writer, 'commit', '-m', 'State written by previous channel')
+        self.git(self.writer, 'commit', '-m', 'State written by previous run')
         self.git(self.writer, 'push', 'origin', 'main')
         self.assets = root / 'assets'
         self.assets.mkdir()
-        (self.assets / 'smarttube_beta.json').write_text('verified new metadata\n')
+        (self.assets / 'smarttube_stable.json').write_text('verified new metadata\n')
+
+        (self.assets / 'smarttube_stable2.json').write_text('verified new metadata\n')
 
     def configure(self, folder):
         self.git(folder, 'config', 'user.name', 'Synthetic release test')
@@ -60,13 +63,14 @@ class MainStateMetadataTest(unittest.TestCase):
             return original_run(*args, **kwargs)
 
         with patch.object(release, 'ROOT', self.publisher), patch.object(release, 'run', side_effect=run_in_fixture):
-            release.commit_metadata(self.assets, 'beta')
+            release.commit_metadata(self.assets, 'stable')
 
-    def test_next_channel_preserves_remote_state_and_pushes_metadata_without_force(self):
+    def test_next_run_preserves_remote_state_and_pushes_metadata_without_force(self):
         self.publish_metadata()
         state = json.loads(self.git(self.remote, 'show', 'main:.github/release-state.json'))
         self.assertEqual(state, self.state)
-        self.assertEqual(self.git(self.remote, 'show', 'main:smarttube_beta.json'), 'verified new metadata')
+        self.assertEqual(self.git(self.remote, 'show', 'main:smarttube_stable.json'), 'verified new metadata')
+        self.assertEqual(self.git(self.remote, 'show', 'main:smarttube_stable2.json'), 'verified new metadata')
         self.assertEqual(json.loads((self.publisher / '.github/release-state.json').read_text()), self.state)
 
     def test_divergent_history_stops_before_replacing_ota_files(self):
@@ -75,5 +79,5 @@ class MainStateMetadataTest(unittest.TestCase):
         self.git(self.publisher, 'commit', '-m', 'Unpublished local history')
         with self.assertRaises(subprocess.CalledProcessError):
             self.publish_metadata()
-        self.assertEqual((self.publisher / 'smarttube_beta.json').read_text(), 'old metadata\n')
-        self.assertEqual(self.git(self.remote, 'show', 'main:smarttube_beta.json'), 'old metadata')
+        self.assertEqual((self.publisher / 'smarttube_stable.json').read_text(), 'old metadata\n')
+        self.assertEqual(self.git(self.remote, 'show', 'main:smarttube_stable.json'), 'old metadata')

@@ -577,7 +577,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
 
     public void setLoopShortsEnabled(boolean enable) {
         mIsLoopShortsEnabled = enable;
-        persistData();
+        persistShortsNow();
     }
 
     public boolean isQuickSkipShortsEnabled() {
@@ -621,8 +621,12 @@ public class PlayerTweaksData implements ProfileChangeListener {
     }
 
     public void setShortsAutoScrollEnabled(boolean enable) {
-        mIsLoopShortsEnabled = !enable;
-        persistNow();
+        setLoopShortsEnabled(!enable);
+    }
+
+    private void persistShortsNow() {
+        Utils.removeCallbacks(mPersistDataInt);
+        persistDataInt();
     }
 
     private void resetSkipShortsSettings() {
@@ -815,15 +819,15 @@ public class PlayerTweaksData implements ProfileChangeListener {
         //mIsSabrLiveEnabled = Helpers.parseBoolean(split, 61, false);
         mIsLiveEdgeEnabled = Helpers.parseBoolean(split, 62, false);
         mIsQuickSkipChaptersEnabled = Helpers.parseBoolean(split, 63, false);
+        updateDefaultValues();
+
         // Migrate the first fork's separate toggle once; slot 61 is cleared on save.
         if (!"true".equals(mPrefs.getProfileData("shorts_slider_migrated")) && split != null && split.length == 62 &&
                 ("true".equals(split[61]) || "false".equals(split[61]))) {
             mIsLoopShortsEnabled = !Helpers.parseBoolean(split, 61, false);
+            persistShortsNow();
             mPrefs.setProfileData("shorts_slider_migrated", "true");
-            persistNow();
         }
-
-        updateDefaultValues();
     }
 
     public void persistNow() {

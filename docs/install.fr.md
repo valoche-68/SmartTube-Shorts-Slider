@@ -2,7 +2,7 @@
 
 [Accueil](../README.fr.md) · [English](install.md) · **Français**
 
-Cet assistant installe **notre APK SmartTube Shorts Slider**, stable par défaut. Il ne configure pas SmartTube officiel. Il utilise uniquement Python 3.10+ et ADB ; le lanceur peut installer les prérequis manquants.
+Cet assistant installe **notre APK stable SmartTube Shorts Slider**. Il ne configure pas SmartTube officiel. Il utilise uniquement Python 3.10+ et ADB ; le lanceur peut installer les prérequis manquants.
 
 ## 1. Préparer la TV
 
@@ -39,13 +39,13 @@ Sous Linux/macOS, `curl` doit être disponible pour lancer la commande. Sous Win
 4. Il télécharge notre APK depuis les releases de **ce dépôt**, compare sa taille et son SHA-256 aux métadonnées publiées, puis demande confirmation. Tapez **o** pour installer.
 5. Attendez **Installation vérifiée. Application non lancée.** Ouvrez ensuite Shorts Slider vous-même quand vous le souhaitez.
 
-La stable est sélectionnée par défaut. Une version identique ne sera pas réinstallée, et une rétrogradation est refusée. Les fichiers temporaires sont retirés ; Python et ADB restent disponibles sur le PC.
+Seul le canal stable (`org.smarttube.stable`) est pris en charge. Une version identique ne sera pas réinstallée, et une rétrogradation est refusée. Les fichiers temporaires sont retirés ; Python et ADB restent disponibles sur le PC.
 
 ## Mise à jour et compte existant
 
 L’installation utilise `adb install -r`, sans désinstallation. Android exige une signature compatible pour remplacer l’application ; une mise à jour acceptée conserve ses données. Le script vérifie ensuite la version et, si disponibles, l’UID et la date de première installation. Il ne se connecte pas à votre compte et ne lit pas vos identifiants.
 
-**Si SmartTube officiel ou une variante incompatible occupe le même canal, le script s’arrête.** Il ne désinstalle rien, ne force pas une signature et ne promet pas de migration automatique du compte. Suivez le [guide de migration](migration.fr.md) avant de changer de signature.
+**Si SmartTube officiel ou une variante incompatible occupe `org.smarttube.stable`, le script s’arrête.** Il ne désinstalle rien, ne force pas une signature et ne promet pas de migration automatique du compte. Suivez le [guide de migration](migration.fr.md) avant de changer de signature ou d’identifiant de paquet.
 
 L’installation peut arrêter l’ancienne application pendant son remplacement. Lancez-la à un moment où cela ne gêne pas son utilisation. Le script ne lance pas l’application après l’installation.
 
@@ -57,14 +57,14 @@ Ajoutez les options à la fin de la commande copiée :
 | --- | --- |
 | `--connect 192.168.1.50` | Choisir directement l’IP de votre TV — remplacez cet exemple |
 | `--device IDENTIFIANT` | Choisir un appareil déjà connecté à ADB |
-| `--channel beta` | Installer notre bêta au lieu de notre stable |
+| `--channel stable` | Option facultative conservée par compatibilité (seul le canal stable est pris en charge) |
 | `--dry-run` | Lire les informations de la TV et de la release, sans télécharger ni installer l’APK |
 | `--download-only` | Télécharger et vérifier l’APK sur le PC, sans ADB ; universel par défaut |
 | `--download-only --arch armeabi-v7a` | Choisir une architecture pour le téléchargement seul |
 | `--yes` | Accepter l’installation sans question ; appareil non ambigu obligatoire |
 | `--help` | Afficher l’aide |
 
-Si le projet est déjà téléchargé, utilisez `sh tools/start.sh`, `tools/start.ps1` dans PowerShell, ou directement `python3 tools/install_slider.py` avec Python et ADB déjà disponibles.
+Si le projet est déjà téléchargé, utilisez `sh tools/start.sh`, `& ([scriptblock]::Create((Get-Content -Raw .\tools\start.ps1)))` dans PowerShell, ou directement `python3 tools/install_slider.py` avec Python et ADB déjà disponibles.
 
 ## Voir tout le code
 

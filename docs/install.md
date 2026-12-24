@@ -2,7 +2,7 @@
 
 [Home](../README.md) · **English** · [Français](install.fr.md)
 
-This assistant installs **our SmartTube Shorts Slider APK**, stable by default. It does not configure official SmartTube. The launcher checks Python 3.10+ and ADB and can install missing prerequisites. The menus are in French.
+This assistant installs **our stable SmartTube Shorts Slider APK**. It does not configure official SmartTube. The launcher checks Python 3.10+ and ADB and can install missing prerequisites. The menus are in French.
 
 ## 1. Prepare your TV
 
@@ -36,13 +36,13 @@ Linux/macOS need `curl` to start. If WinGet is missing on Windows, the launcher 
 4. It downloads our APK from **this repository’s releases**, verifies its size and SHA-256 against published metadata, and requests confirmation. Enter **o** to install.
 5. Wait for **Installation vérifiée. Application non lancée.** Open Shorts Slider yourself when ready.
 
-Stable is the default. An identical version is left alone; downgrades are rejected. Temporary files are removed, while Python and ADB remain installed on the PC.
+Only the stable channel (`org.smarttube.stable`) is supported. An identical version is left alone; downgrades are rejected. Temporary files are removed, while Python and ADB remain installed on the PC.
 
 ## Updates and existing accounts
 
 The installer uses `adb install -r` without uninstalling. Android requires a compatible signature to update the app; an accepted update retains its data. The installer confirms the version and, when available, the UID and first-install time. It does not sign in or read account credentials.
 
-**If official SmartTube or an incompatible variant occupies the same channel, the installer stops.** It never uninstalls, bypasses signatures or promises automatic account migration. See the [migration guide](migration.md) before changing signing keys.
+**If official SmartTube or an incompatible variant occupies `org.smarttube.stable`, the installer stops.** It never uninstalls, bypasses signatures or promises automatic account migration. See the [migration guide](migration.md) before changing signing keys or package ID.
 
 Replacing an app may stop its running process. Install at a convenient time. The assistant never launches the app afterward.
 
@@ -54,14 +54,14 @@ Append these to the copied command:
 | --- | --- |
 | `--connect 192.168.1.50` | Use your TV’s IP directly; replace this example |
 | `--device ID` | Select an already-connected ADB device |
-| `--channel beta` | Install our beta instead of stable |
+| `--channel stable` | Optional compatibility flag (stable is the only supported channel) |
 | `--dry-run` | Inspect device and release information without downloading or installing the APK |
 | `--download-only` | Download and verify an APK on the PC without ADB; universal by default |
 | `--download-only --arch armeabi-v7a` | Choose an architecture for a download-only operation |
 | `--yes` | Skip installation confirmation; requires an unambiguous device |
 | `--help` | Show help |
 
-With a local checkout, use `sh tools/start.sh`, `tools/start.ps1` in PowerShell, or `python3 tools/install_slider.py` if prerequisites are already installed.
+With a local checkout, use `sh tools/start.sh`, `& ([scriptblock]::Create((Get-Content -Raw .\tools\start.ps1)))` in PowerShell, or `python3 tools/install_slider.py` if prerequisites are already installed.
 
 ## Read all the code
 

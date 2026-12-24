@@ -155,7 +155,7 @@ public final class Video {
         video.reloadPageKey = item.getReloadPageKey();
         video.isLive = item.isLive();
         video.isUpcoming = item.isUpcoming();
-        video.isShorts = item.isShorts();
+        video.isShorts = !video.isLive && item.isShorts();
         video.isMovie = item.isMovie();
         video.clickTrackingParams = item.getClickTrackingParams();
         video.durationMs = item.getDurationMs();
@@ -330,7 +330,7 @@ public final class Video {
     }
 
     public void setGroup(VideoGroup group) {
-        if (isDedicatedShortsGroup(group)) {
+        if (!isLive && isDedicatedShortsGroup(group)) {
             // The group is weakly referenced; retain the source's explicit Shorts identity.
             isShorts = true;
         }
@@ -476,7 +476,7 @@ public final class Video {
         result.isLive = Helpers.parseBoolean(split[20]);
         result.channelGroupId = Helpers.parseStr(split[21]);
         result.searchQuery = Helpers.parseStr(split[22]);
-        result.isShorts = split.length == 24 && Helpers.parseBoolean(split[23]);
+        result.isShorts = !result.isLive && split.length == 24 && Helpers.parseBoolean(split[23]);
 
         // Reset old type (int)
         if (Helpers.equals(result.channelGroupId, "-1")) {
@@ -806,6 +806,7 @@ public final class Video {
         isLive = formatInfo.isLive();
         if (isLive) {
             isUpcoming = false;
+            isShorts = false;
         }
 
         if (description == null) {

@@ -33,6 +33,7 @@ def _validate_config(config):
 def media_patch_names(config):
     _, beta_base = _validate_config(config)
     names = ['mediaservice.patch']
+    # Older stable tags also hashed the unused second patch. Verify the original digest.
     if beta_base:
         names.append('mediaservice-beta.patch')
     return names
@@ -68,7 +69,7 @@ def _validate_build_fields(build):
     if not isinstance(build, dict):
         raise RuntimeError('Invalid fork/build.json: expected a JSON object')
     channel = build.get('channel')
-    if not isinstance(channel, str) or channel not in ('stable', 'beta'):
+    if channel != 'stable':
         raise RuntimeError(f'Incompatible fork/build.json channel: {channel!r}')
     media_commit = build.get('media_commit')
     if not isinstance(media_commit, str) or not media_commit or media_commit.strip() != media_commit:
@@ -89,21 +90,17 @@ def validate_build_metadata(root, config, build, pinned=None):
 
 
 def patch_for_head(config, head, build=None):
-    base_commit, beta_base = _validate_config(config)
+    base_commit, _ = _validate_config(config)
     if build is not None:
-        channel, media_commit = _validate_build_fields(build)
+        _, media_commit = _validate_build_fields(build)
         if head != media_commit:
             raise RuntimeError(
                 f'Media submodule commit {head} does not match fork/build.json ({media_commit}); '
                 'update submodules or review sources before building'
             )
-        return 'mediaservice-beta.patch' if channel == 'beta' and beta_base else 'mediaservice.patch'
-    bases = {base_commit: 'mediaservice.patch'}
-    if beta_base and beta_base != base_commit:
-        bases[beta_base] = 'mediaservice-beta.patch'
-    if head not in bases:
+    elif head != base_commit:
         raise RuntimeError('Unknown media submodule commit; review its sources and patch before building: ' + head)
-    return bases[head]
+    return 'mediaservice.patch'
 
 
 def main():

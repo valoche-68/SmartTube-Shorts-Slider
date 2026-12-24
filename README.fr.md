@@ -6,19 +6,19 @@ Notre version de SmartTube pour naviguer entre les Shorts et piloter leur lectur
 
 ## ▶️ Ce que change notre APK
 
-- **Bouton automatique avant « Qualité » :** ON enchaîne les Shorts disponibles, OFF répète le Short. Le bouton peut être masqué.
-- **Navigation entre Shorts :** reconnaissance et choix du suivant adaptés, notamment depuis l’accueil. Les raccourcis natifs restent réglables.
-- **Préparation du suivant :** récupère les informations de lecture d’un Short à l’avance, avec un cache séparé. Désactivable ; aucun gain de vitesse chiffré garanti.
+- **Bouton de lecture automatique** avant « Qualité ». Activez-le pour passer au prochain Short disponible ou désactivez-le pour lire le Short en boucle. Le bouton peut être masqué.
+- **Navigation entre Shorts** depuis l’accueil et les autres sections. Utilisez ↑ et ↓ ou modifiez les raccourcis dans les réglages.
+- **Préparation facultative du suivant** dans un cache séparé. Seules les informations de lecture d’un Short sont récupérées à l’avance.
 
-**Sur un nouveau profil, tout est déjà activé :** navigation haut/bas, lecture automatique, bouton visible et préparation du suivant. Les mises à jour conservent vos choix existants.
+**Ces trois fonctions sont activées sur les nouveaux profils.** Les mises à jour conservent vos choix.
 
-**[Télécharger notre APK stable](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases/latest)** · [Bêta](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases)
+**[Télécharger notre APK stable](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases/latest)**
 
 [Utilisation et réglages de Shorts Slider →](docs/manual-setup.fr.md) · [Installation et mises à jour →](docs/user-guide.fr.md#télécharger-et-mettre-à-jour)
 
 ## 📲 Installer notre APK par ADB
 
-Collez une commande sur votre PC : elle vérifie Python et ADB, installe les prérequis manquants sur les systèmes pris en charge, puis vous guide pour installer la **stable Shorts Slider** sur la TV. Une autorisation système peut être demandée. L’application n’est pas lancée après installation.
+Collez la commande adaptée à votre PC. L’assistant vérifie Python et ADB, installe les outils manquants sur les systèmes compatibles, puis vous guide pour installer la **version stable** sur la TV. Une autorisation système peut être demandée. L’application reste fermée.
 
 **Linux / macOS — Terminal**
 
@@ -34,7 +34,7 @@ sh -c 's=$(curl -fsSL https://raw.githubusercontent.com/valoche-68/SmartTube-Sho
 
 [Mode d’emploi de l’installation →](docs/install.fr.md) · [Voir le script complet →](tools/install_slider.py)
 
-*Essais Fire TV en cours. Le premier Short peut encore être long à charger ; la préparation du suivant ne prépare pas ce premier démarrage.*
+*Le chargement du premier Short peut prendre du temps. La préparation ne concerne que le Short suivant.*
 
 ---
 

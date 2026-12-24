@@ -2,7 +2,7 @@
 
 [Accueil](README.fr.md) · [English](PRIVACY.md) · **Français**
 
-Ce document du projet officiel concerne uniquement la version F-Droid. Il ne décrit pas les APK stable ou bêta de Shorts Slider.
+Ce document du projet officiel concerne uniquement la version F-Droid. Il ne décrit pas les APK stables de Shorts Slider.
 
 **Dernière mise à jour :** 21 mars 2026
 

@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   scan:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -23,6 +24,10 @@ jobs:
       HAS_VT_KEY: ${{ secrets.VIRUS_TOTAL_API_KEY != '' }}
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - name: Check published stable tag
+        run: |
+          [[ "$TAG" =~ ^v[0-9]+(\.[0-9]+)+-stable-slider(\.[1-9][0-9]?)?$ ]]
+          gh release view "$TAG" --repo "$GH_REPO" --json isDraft,isPrerelease --jq '.isDraft or .isPrerelease' | grep -Fx false
       - name: Download APKs
         if: env.HAS_VT_KEY == 'true'
         run: gh release download "$TAG" --repo "$GH_REPO" --dir release_assets --pattern '*.apk'

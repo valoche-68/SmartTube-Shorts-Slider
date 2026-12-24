@@ -1,5 +1,5 @@
 diff --git a/build.gradle b/build.gradle
-index 56f1400aa..deea5a303 100644
+index 56f1400aa..e23b66ec2 100644
 --- a/build.gradle
 +++ b/build.gradle
 @@ -14,6 +14,8 @@ buildscript {
@@ -11,7 +11,20 @@ index 56f1400aa..deea5a303 100644
          // IntelliJ 'Read timed out' (error 403)
          // https://stackoverflow.com/questions/74258160/is-jcenter-down-permanently-31-oct
          //jcenter()
-@@ -31,6 +33,8 @@ allprojects {
+@@ -27,10 +29,21 @@ buildscript {
+     }
+ }
+ 
++// Keep upstream library flavours intact but never produce a beta APK.
++project(':smarttubetv') {
++    pluginManager.withPlugin('com.android.application') {
++        androidComponents.beforeVariants(androidComponents.selector().all()) { variant ->
++            if (variant.flavorName == 'stbeta') variant.enable = false
++        }
++    }
++}
++
+ allprojects {
      repositories {
          google()
          mavenCentral()
@@ -63,9 +76,18 @@ index 69793aa8d..1566eee22 100644
  
      @Override
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java
-index 58eaf7c91..e97721a90 100644
+index 58eaf7c91..8d0a99d3b 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java
+@@ -155,7 +155,7 @@ public final class Video {
+         video.reloadPageKey = item.getReloadPageKey();
+         video.isLive = item.isLive();
+         video.isUpcoming = item.isUpcoming();
+-        video.isShorts = item.isShorts();
++        video.isShorts = !video.isLive && item.isShorts();
+         video.isMovie = item.isMovie();
+         video.clickTrackingParams = item.getClickTrackingParams();
+         video.durationMs = item.getDurationMs();
 @@ -188,6 +188,7 @@ public final class Video {
          video.reloadPageKey = item.getReloadPageKey();
          video.isLive = item.isLive;
@@ -78,7 +100,7 @@ index 58eaf7c91..e97721a90 100644
      }
  
      public void setGroup(VideoGroup group) {
-+        if (isDedicatedShortsGroup(group)) {
++        if (!isLive && isDedicatedShortsGroup(group)) {
 +            // The group is weakly referenced; retain the source's explicit Shorts identity.
 +            isShorts = true;
 +        }
@@ -98,7 +120,7 @@ index 58eaf7c91..e97721a90 100644
          result.isLive = Helpers.parseBoolean(split[20]);
          result.channelGroupId = Helpers.parseStr(split[21]);
          result.searchQuery = Helpers.parseStr(split[22]);
-+        result.isShorts = split.length == 24 && Helpers.parseBoolean(split[23]);
++        result.isShorts = !result.isLive && split.length == 24 && Helpers.parseBoolean(split[23]);
  
          // Reset old type (int)
          if (Helpers.equals(result.channelGroupId, "-1")) {
@@ -130,7 +152,15 @@ index 58eaf7c91..e97721a90 100644
      }
  
      public boolean belongsToSearch() {
-@@ -841,6 +856,7 @@ public final class Video {
+@@ -791,6 +806,7 @@ public final class Video {
+         isLive = formatInfo.isLive();
+         if (isLive) {
+             isUpcoming = false;
++            isShorts = false;
+         }
+ 
+         if (description == null) {
+@@ -841,6 +857,7 @@ public final class Video {
          video.bgImageUrl = bgImageUrl;
          video.isLive = isLive;
          video.isUpcoming = isUpcoming;
@@ -260,7 +290,7 @@ index 0058f0c7b..4fda14a97 100644
          }
  
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java
-index b40f477cf..ed28f6a5c 100644
+index b40f477cf..cd6bb3a9d 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java
 @@ -33,6 +33,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
@@ -271,11 +301,12 @@ index b40f477cf..ed28f6a5c 100644
  
  import java.util.ArrayList;
  import java.util.List;
-@@ -46,6 +47,20 @@ public class SuggestionsController extends BasePlayerController {
+@@ -46,6 +47,21 @@ public class SuggestionsController extends BasePlayerController {
      private Video mNextSectionVideo;
      private int mFocusCount;
      private int mNextRetryCount;
 +    private Video mPendingShortsVideo;
++    private Video mMetadataUnavailableVideo;
 +    private OnNextVideo mPendingShortsCallback;
 +    private boolean mPendingShortsAutomatic;
 +    private Disposable mShortsContinuationAction;
@@ -292,39 +323,95 @@ index b40f477cf..ed28f6a5c 100644
      private List<ChapterItem> mChapters;
      private final Runnable mChapterHandler = this::startChapterNotificationServiceIfNeededInt;
      private static final int MAX_PLAYLIST_CONTINUATIONS = 20;
-@@ -70,6 +85,7 @@ public class SuggestionsController extends BasePlayerController {
+@@ -70,6 +86,8 @@ public class SuggestionsController extends BasePlayerController {
      public void onNewVideo(Video video) {
          // Remote control fix. Slow network fix. Suggestions may still be loading.
          // This could lead to changing current video info (title, id etc) to wrong one.
++        mMetadataUnavailableVideo = null;
 +        cancelShortsRequest();
          disposeActions();
          //mCurrentGroup = video.getGroup(); // disable garbage collected
          //appendNextSectionVideoIfNeeded(video); // ConcurrentModificationException error
-@@ -91,11 +107,13 @@ public class SuggestionsController extends BasePlayerController {
+@@ -91,11 +109,15 @@ public class SuggestionsController extends BasePlayerController {
  
      @Override
      public void onEngineReleased() {
++        mMetadataUnavailableVideo = null;
 +        cancelShortsRequest();
          disposeActions();
      }
  
      @Override
      public void onFinish() {
++        mMetadataUnavailableVideo = null;
 +        cancelShortsRequest();
          disposeActions();
      }
  
-@@ -278,6 +296,9 @@ public class SuggestionsController extends BasePlayerController {
+@@ -246,6 +268,10 @@ public class SuggestionsController extends BasePlayerController {
+ 
+     public void loadSuggestions(Video video) {
+         if (isEmbedPlayer()) {
++            mMetadataUnavailableVideo = video;
++            if (mPendingShortsVideo == video) {
++                resolveShortsRequest();
++            }
+             return;
+         }
+ 
+@@ -261,15 +287,26 @@ public class SuggestionsController extends BasePlayerController {
+             return;
+         }
+ 
++        if (mMetadataUnavailableVideo == video) {
++            mMetadataUnavailableVideo = null;
++        }
++
+         Observable<MediaItemMetadata> observable;
+ 
+         // NOTE: Load suggestions from mediaItem isn't robust. Because playlistId may be initialized from RemoteControlManager.
+         // Video might be loaded from Channels section (has playlistParams)
+         observable = mMediaItemService.getMetadataObserve(video.videoId, video.getPlaylistId(), video.playlistIndex, video.playlistParams);
+ 
++        final boolean[] emitted = {false};
+         Disposable metadataAction = observable
+                 .subscribe(
+-                        callback::onMetadata,
++                        metadata -> {
++                            emitted[0] = true;
++                            if (mMetadataUnavailableVideo == video) {
++                                mMetadataUnavailableVideo = null;
++                            }
++                            callback.onMetadata(metadata);
++                        },
+                         error -> {
+                             // Usual errors here is something with title parsing
+                             String message = error.getMessage();
+@@ -278,17 +315,34 @@ public class SuggestionsController extends BasePlayerController {
                                  MessageHelpers.showLongMessage(getContext(), "loadSuggestions error: %s", message);
                              }
                              error.printStackTrace();
-+                            if (mPendingShortsVideo == video) {
-+                                finishShortsRequest(null);
-+                            }
++                            metadataUnavailable(video);
++                        },
++                        () -> {
++                            if (!emitted[0]) metadataUnavailable(video);
                          }
                  );
  
-@@ -289,6 +310,10 @@ public class SuggestionsController extends BasePlayerController {
+         mActions.add(metadataAction);
+     }
+ 
++    private void metadataUnavailable(Video video) {
++        if (video != null && (getVideo() == video || mPendingShortsVideo == video)) {
++            mMetadataUnavailableVideo = video;
++            if (mPendingShortsVideo == video) {
++                resolveShortsRequest();
++            }
++        }
++    }
++
+     public Video getNext() {
+         if (getPlayer() == null || getVideo() == null) {
              return null;
          }
  
@@ -335,7 +422,7 @@ index b40f477cf..ed28f6a5c 100644
          Video result = null;
          Video next = Playlist.instance().getNext();
  
-@@ -308,11 +333,218 @@ public class SuggestionsController extends BasePlayerController {
+@@ -308,11 +362,221 @@ public class SuggestionsController extends BasePlayerController {
          return result;
      }
  
@@ -445,6 +532,9 @@ index b40f477cf..ed28f6a5c 100644
 +
 +    @Override
 +    public void onMetadata(MediaItemMetadata metadata) {
++        if (mMetadataUnavailableVideo == getVideo()) {
++            mMetadataUnavailableVideo = null;
++        }
 +        resolveShortsRequest();
 +    }
 +
@@ -472,7 +562,7 @@ index b40f477cf..ed28f6a5c 100644
 +                return;
 +            }
 +            continueShortsSource(source, current);
-+        } else if (current.isSynced) {
++        } else if (current.isSynced || mMetadataUnavailableVideo == current) {
 +            finishShortsRequest(null);
 +        }
 +        // The existing metadata request calls onMetadata when its suggestions are ready.
@@ -554,7 +644,7 @@ index b40f477cf..ed28f6a5c 100644
          Video result = getPreviousFromGroup(getVideo());
  
          if (result == null) {
-@@ -327,6 +559,38 @@ public class SuggestionsController extends BasePlayerController {
+@@ -327,6 +591,38 @@ public class SuggestionsController extends BasePlayerController {
          return result;
      }
  
@@ -594,7 +684,7 @@ index b40f477cf..ed28f6a5c 100644
          Video result = null;
  
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
-index fb1575c44..dd076cd95 100644
+index fb1575c44..5c0d91e13 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
 @@ -1,6 +1,8 @@
@@ -695,7 +785,7 @@ index fb1575c44..dd076cd95 100644
 +                    if (getPlayerTweaksData().isPlayerUiOnNextEnabled() && getPlayer() != null) {
 +                        getPlayer().showOverlay(true);
 +                    }
-+                } else {
++                } else if (automatic || isAtPlaybackEnd()) {
 +                    stopPlayback();
 +                }
 +            });
@@ -717,7 +807,7 @@ index fb1575c44..dd076cd95 100644
          // Fix no progress on next video (the engine may still buffering a bit)
          //getPlayer().showProgressBar(true);
          Utils.post(mShowProgressBar);
-+        Observable<PreparedShort> prepared = canPrepareShorts() ?
++        Observable<PreparedShort> prepared = video.isShorts() && canPrepareShorts() ?
 +                mNextVideoPreloader.consume(video.videoId) : null;
 +        if (prepared == null) {
 +            mNextVideoPreloader.reset();
@@ -797,7 +887,20 @@ index fb1575c44..dd076cd95 100644
                  break;
              case PlayerConstants.PLAYBACK_MODE_ONE:
                  if (VERSION.SDK_INT <= 19) {
-@@ -528,6 +614,7 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -468,6 +554,12 @@ public class VideoLoaderController extends BasePlayerController {
+         }
+     }
+ 
++    private boolean isAtPlaybackEnd() {
++        PlaybackView player = getPlayer();
++        return player != null && player.getDurationMs() > 0 &&
++                player.getPositionMs() >= player.getDurationMs() - 100;
++    }
++
+     private void stopPlayback() {
+         if (getPlayer() == null) {
+             return;
+@@ -528,6 +620,7 @@ public class VideoLoaderController extends BasePlayerController {
      @Override
      public void onMetadata(MediaItemMetadata metadata) {
          initRandomNext();
@@ -805,7 +908,7 @@ index fb1575c44..dd076cd95 100644
      }
  
      private void initRandomNext() {
-@@ -584,8 +671,12 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -584,8 +677,12 @@ public class VideoLoaderController extends BasePlayerController {
          Video video = getVideo();
          if (video != null && video.finishOnEnded) {
              playbackMode = PlayerConstants.PLAYBACK_MODE_CLOSE;
@@ -820,7 +923,7 @@ index fb1575c44..dd076cd95 100644
          }
          return playbackMode;
      }
-@@ -612,13 +703,31 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -612,13 +709,31 @@ public class VideoLoaderController extends BasePlayerController {
          }
      }
  
@@ -1005,10 +1108,19 @@ index 000000000..770ab16c4
 +    }
 +}
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java
-index 6bc2228c4..3363e05dd 100644
+index 6bc2228c4..e3972ec05 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java
-@@ -600,6 +600,31 @@ public class PlayerTweaksData implements ProfileChangeListener {
+@@ -577,7 +577,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
+ 
+     public void setLoopShortsEnabled(boolean enable) {
+         mIsLoopShortsEnabled = enable;
+-        persistData();
++        persistShortsNow();
+     }
+ 
+     public boolean isQuickSkipShortsEnabled() {
+@@ -600,6 +600,35 @@ public class PlayerTweaksData implements ProfileChangeListener {
          persistData();
      }
  
@@ -1033,14 +1145,18 @@ index 6bc2228c4..3363e05dd 100644
 +    }
 +
 +    public void setShortsAutoScrollEnabled(boolean enable) {
-+        mIsLoopShortsEnabled = !enable;
-+        persistNow();
++        setLoopShortsEnabled(!enable);
++    }
++
++    private void persistShortsNow() {
++        Utils.removeCallbacks(mPersistDataInt);
++        persistDataInt();
 +    }
 +
      private void resetSkipShortsSettings() {
          mIsQuickSkipShortsEnabled = false;
          mIsQuickSkipShortsAltEnabled = false;
-@@ -768,8 +793,8 @@ public class PlayerTweaksData implements ProfileChangeListener {
+@@ -768,8 +797,8 @@ public class PlayerTweaksData implements ProfileChangeListener {
          mIsSyncRowButtonIndexEnabled = Helpers.parseBoolean(split, 41, true);
          mIsUnsafeAudioFormatsEnabled = Helpers.parseBoolean(split, 42, true);
          //mIsHighBitrateFormatsEnabled = Helpers.parseBoolean(split, 43, false);
@@ -1051,7 +1167,7 @@ index 6bc2228c4..3363e05dd 100644
          mIsRememberPositionOfLiveVideosEnabled = Helpers.parseBoolean(split, 46, true);
          mIsOculusQuestFixEnabled = Helpers.parseBoolean(split, 47, Utils.isOculusQuest());
          // mPlayerDataSource was here
-@@ -783,13 +808,20 @@ public class PlayerTweaksData implements ProfileChangeListener {
+@@ -783,15 +812,22 @@ public class PlayerTweaksData implements ProfileChangeListener {
          mIsAudioFocusEnabled = Helpers.parseBoolean(split, 54, true);
          mIsDontResizeVideoToFitDialogEnabled = Helpers.parseBoolean(split, 55, false);
          mIsSuggestionsHorizontallyScrolled = Helpers.parseBoolean(split, 56, false);
@@ -1063,16 +1179,19 @@ index 6bc2228c4..3363e05dd 100644
          //mIsSabrLiveEnabled = Helpers.parseBoolean(split, 61, false);
          mIsLiveEdgeEnabled = Helpers.parseBoolean(split, 62, false);
          mIsQuickSkipChaptersEnabled = Helpers.parseBoolean(split, 63, false);
+-
+         updateDefaultValues();
++
 +        // Migrate the first fork's separate toggle once; slot 61 is cleared on save.
 +        if (!"true".equals(mPrefs.getProfileData("shorts_slider_migrated")) && split != null && split.length == 62 &&
 +                ("true".equals(split[61]) || "false".equals(split[61]))) {
 +            mIsLoopShortsEnabled = !Helpers.parseBoolean(split, 61, false);
++            persistShortsNow();
 +            mPrefs.setProfileData("shorts_slider_migrated", "true");
-+            persistNow();
 +        }
- 
-         updateDefaultValues();
      }
+ 
+     public void persistNow() {
 diff --git a/common/src/main/res/drawable-nodpi/action_shorts_auto_scroll.png b/common/src/main/res/drawable-nodpi/action_shorts_auto_scroll.png
 new file mode 100644
 index 0000000000000000000000000000000000000000..1d3028a2cd09c1fe67ebbf8a0712a0451d4018e6
@@ -1453,10 +1572,10 @@ index 000000000..e64905865
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
 new file mode 100644
-index 000000000..88fcd92a6
+index 000000000..f37bc5a0a
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,363 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
@@ -1477,7 +1596,7 @@ index 000000000..88fcd92a6
 +import java.lang.reflect.Proxy;
 +import java.util.ArrayList;
 +import java.util.Arrays;
-+import java.util.Collections;
++import com.liskovsoft.youtubeapi.videoinfo.models.TranslationLanguage;
 +import java.util.List;
 +import java.util.concurrent.CountDownLatch;
 +import java.util.concurrent.TimeUnit;
@@ -1631,7 +1750,35 @@ index 000000000..88fcd92a6
 +        }
 +    }
 +
-+    @Test public void preparationReusesRetrofitProxiesWithoutSharingMutableState() throws Exception {
++    @Test public void languageLookupIsBoundedAndDoesNotMutateTheSourceList() throws Exception {
++        Class<?> type = VideoInfoService.class.getDeclaredField("mLanguages").getType();
++        java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor();
++        constructor.setAccessible(true);
++        java.lang.reflect.Method start = type.getDeclaredMethod("start");
++        java.lang.reflect.Method finish = type.getDeclaredMethod("finish", List.class);
++        start.setAccessible(true);
++        finish.setAccessible(true);
++        Object cache = constructor.newInstance();
++        assertEquals(true, start.invoke(cache));
++        assertEquals(false, start.invoke(cache)); // Concurrent speculative request.
++        finish.invoke(cache, (Object) null);
++        assertEquals(true, start.invoke(cache));
++        finish.invoke(cache, (Object) null);
++        assertEquals(false, start.invoke(cache)); // Network failure budget exhausted.
++
++        cache = constructor.newInstance();
++        assertEquals(true, start.invoke(cache));
++        List<TranslationLanguage> languages = new ArrayList<>();
++        languages.add(new TranslationLanguage());
++        finish.invoke(cache, languages);
++        languages.clear();
++        assertEquals(false, start.invoke(cache));
++        Field stored = type.getDeclaredField("languages");
++        stored.setAccessible(true);
++        assertEquals(1, ((List<?>) stored.get(cache)).size());
++    }
++
++    @Test public void preparationReusesRetrofitProxiesWithoutSharingPlaybackState() throws Exception {
 +        VideoInfoService singleton = VideoInfoService.instance();
 +        VideoInfoService first = VideoInfoService.createForPreparation();
 +        VideoInfoService second = VideoInfoService.createForPreparation();
@@ -1659,25 +1806,21 @@ index 000000000..88fcd92a6
 +        assertSame(sharedFileApi, fileApiField.get(second));
 +
 +        Field useAuthField = VideoInfoService.class.getDeclaredField("mUseAuth");
-+        Field attemptsField = VideoInfoService.class.getDeclaredField("mTranslationLanguagesAttempts");
-+        Field langsField = VideoInfoService.class.getDeclaredField("mCachedTranslationLanguages");
++        Field langsField = VideoInfoService.class.getDeclaredField("mLanguages");
 +        Field restrictedField = VideoInfoService.class.getDeclaredField("mIsRestrictedVideosAllowed");
 +        useAuthField.setAccessible(true);
-+        attemptsField.setAccessible(true);
 +        langsField.setAccessible(true);
 +        restrictedField.setAccessible(true);
 +
 +        first.allowRestrictedVideos(false);
 +        useAuthField.setBoolean(first, true);
-+        attemptsField.setInt(first, 2);
-+        langsField.set(first, Collections.emptyList());
++        assertSame(langsField.get(first), langsField.get(second));
++        assertNotSame(langsField.get(first), langsField.get(singleton));
 +
 +        assertFalse(restrictedField.getBoolean(first));
 +        assertTrue(restrictedField.getBoolean(second));
 +        assertTrue(restrictedField.getBoolean(singleton));
 +        assertFalse(useAuthField.getBoolean(second));
-+        assertEquals(0, attemptsField.getInt(second));
-+        assertNull(langsField.get(second));
 +
 +        VideoInfoService[] concurrent = new VideoInfoService[4];
 +        AtomicReference<Throwable> failure = new AtomicReference<>();
@@ -1798,17 +1941,19 @@ index 000000000..88fcd92a6
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsNavigationTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsNavigationTest.java
 new file mode 100644
-index 000000000..ac3bd4950
+index 000000000..76eea1e85
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsNavigationTest.java
-@@ -0,0 +1,410 @@
+@@ -0,0 +1,502 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import android.content.Context;
 +import android.os.Looper;
 +import com.liskovsoft.mediaserviceinterfaces.ContentService;
++import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
 +import com.liskovsoft.mediaserviceinterfaces.data.MediaGroup;
 +import com.liskovsoft.mediaserviceinterfaces.data.MediaItem;
++import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
 +import com.liskovsoft.sharedutils.prefs.GlobalPreferences;
 +import com.liskovsoft.smartyoutubetv2.common.app.models.data.Playlist;
 +import com.liskovsoft.smartyoutubetv2.common.app.models.data.SimpleMediaItem;
@@ -1850,6 +1995,10 @@ index 000000000..ac3bd4950
 +    private List<Video> results;
 +    private PublishSubject<MediaGroup> page;
 +    private AtomicInteger requests;
++    private long positionMs;
++    private long durationMs;
++    private boolean embedPlayer;
++    private List<String> playerEvents;
 +
 +    @Before public void setup() throws Exception {
 +        context = RuntimeEnvironment.getApplication();
@@ -1857,6 +2006,10 @@ index 000000000..ac3bd4950
 +        Playlist.instance().clear();
 +        rows = new ArrayList<>();
 +        results = new ArrayList<>();
++        playerEvents = new ArrayList<>();
++        positionMs = 0;
++        durationMs = 0;
++        embedPlayer = false;
 +        current = video("current", true);
 +        current.isSynced = true;
 +        controller = new TestSuggestions();
@@ -2121,6 +2274,82 @@ index 000000000..ac3bd4950
 +        assertTrue(results.isEmpty());
 +    }
 +
++    @Test public void manualNextWithoutNextShortDoesNotStopPlayingVideo() throws Exception {
++        positionMs = 5_000;
++        durationMs = 30_000;
++        List<Video> opened = new ArrayList<>();
++        VideoLoaderController loader = loader(opened);
++        loader.loadNext();
++        assertTrue(opened.isEmpty());
++        assertTrue(playerEvents.isEmpty());
++    }
++
++    @Test public void automaticNextWithoutNextShortStillStopsPlaybackAndManualAtEndStopsToo() throws Exception {
++        positionMs = 5_000;
++        durationMs = 30_000;
++        List<Video> opened = new ArrayList<>();
++        PlayerTweaksData.instance(context).setShortsAutoScrollEnabled(true);
++        VideoLoaderController loader = loader(opened);
++        automaticNext(loader);
++        assertTrue(opened.isEmpty());
++        assertEquals(Arrays.asList("setPositionMs:30000", "setPlayWhenReady:false", "showSuggestions:true"), playerEvents);
++
++        playerEvents.clear();
++        positionMs = 30_000;
++        loader.loadNext();
++        assertEquals(Arrays.asList("setPositionMs:30000", "setPlayWhenReady:false", "showSuggestions:true"), playerEvents);
++    }
++
++    @Test public void failedMetadataBeforeRequestEndsImmediatelyWithoutTimeout() throws Exception {
++        current.isSynced = false;
++        MediaItemService mediaService = proxy(MediaItemService.class, (method, arguments) -> {
++            if (method.equals("getMetadataObserve")) {
++                return Observable.<MediaItemMetadata>error(new IllegalStateException("fromNullable result is null"));
++            }
++            return null;
++        });
++        field(controller, "mMediaItemService", mediaService);
++        controller.loadSuggestions(current);
++        controller.requestNextShort(results::add);
++        assertEquals(1, results.size());
++        assertNull(results.get(0));
++    }
++
++    @Test public void failedMetadataDoesNotAbortInFlightShortsContinuation() throws Exception {
++        current.isSynced = false;
++        VideoGroup source = group(current);
++        field(source, "mMediaGroup", mediaGroup("page_one"));
++        PublishSubject<MediaItemMetadata> metadata = PublishSubject.create();
++        MediaItemService mediaService = proxy(MediaItemService.class, (method, arguments) -> {
++            if (method.equals("getMetadataObserve")) {
++                return metadata;
++            }
++            return null;
++        });
++        field(controller, "mMediaItemService", mediaService);
++        controller.loadSuggestions(current);
++        controller.requestNextShort(results::add);
++        assertTrue(page.hasObservers());
++
++        metadata.onError(new IllegalStateException("fromNullable result is null"));
++        assertTrue(page.hasObservers());
++        assertTrue(results.isEmpty());
++
++        Video next = video("next", true);
++        page.onNext(mediaGroup(null, next));
++        page.onComplete();
++        assertEquals(Arrays.asList(next), results);
++    }
++
++    @Test public void embedPlayerDoesNotWaitForUnavailableMetadata() {
++        embedPlayer = true;
++        current.isSynced = false;
++        controller.loadSuggestions(current);
++        controller.requestNextShort(results::add);
++        assertEquals(1, results.size());
++        assertNull(results.get(0));
++    }
++
 +    private VideoLoaderController loader(List<Video> opened) throws Exception {
 +        VideoLoaderController loader = new VideoLoaderController() {
 +            @Override public PlaybackView getPlayer() { return controller.getPlayer(); }
@@ -2205,19 +2434,25 @@ index 000000000..ac3bd4950
 +                int index = (Integer) arguments[0];
 +                return index < rows.size() ? rows.get(index) : null;
 +            }
++            if (method.equals("getPositionMs")) return positionMs;
++            if (method.equals("getDurationMs")) return durationMs;
++            if (method.equals("setPositionMs")) playerEvents.add("setPositionMs:" + arguments[0]);
++            if (method.equals("setPlayWhenReady")) playerEvents.add("setPlayWhenReady:" + arguments[0]);
++            if (method.equals("showSuggestions")) playerEvents.add("showSuggestions:" + arguments[0]);
 +            return null;
 +        });
 +        @Override public PlaybackView getPlayer() { return player; }
 +        @Override public Video getVideo() { return current; }
 +        @Override public Context getContext() { return context; }
++        @Override public boolean isEmbedPlayer() { return embedPlayer; }
 +    }
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreferencesTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreferencesTest.java
 new file mode 100644
-index 000000000..dbc3ca899
+index 000000000..2c20c193b
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreferencesTest.java
-@@ -0,0 +1,111 @@
+@@ -0,0 +1,147 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import android.content.Context;
@@ -2288,6 +2523,7 @@ index 000000000..dbc3ca899
 +        tweaks.onProfileChanged();
 +        assertFalse(tweaks.isLoopShortsEnabled());
 +        tweaks.setLoopShortsEnabled(true);
++        tweaks.onProfileChanged();
 +        assertFalse(tweaks.isShortsAutoScrollEnabled());
 +    }
 +    @Test public void officialLiveAndChapterPreferencesSurviveSavingShortsSettings() {
@@ -2328,13 +2564,48 @@ index 000000000..dbc3ca899
 +        assertFalse(tweaks.isShortsButtonVisible());
 +        assertFalse(tweaks.isShortsPreparationEnabled());
 +    }
++
++    @Test public void autoScrollAndLegacyMigrationPersistImmediatelyBeforeProfileChange() {
++        prefs.enableMultiProfiles(true);
++        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
++                .putString("last_profile_name", "profile_a").commit();
++        String[] legacy = new String[62];
++        Arrays.fill(legacy, "null");
++        legacy[44] = "false";
++        legacy[61] = "false";
++        prefs.setProfileData("video_player_tweaks_data", Helpers.mergeData((Object[]) legacy));
++        // Migrate on profile_a, then switch profiles immediately without draining the Looper.
++        tweaks.onProfileChanged();
++        assertFalse(tweaks.isShortsAutoScrollEnabled());
++        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
++                .putString("last_profile_name", "profile_b").commit();
++        tweaks.onProfileChanged();
++        assertTrue(tweaks.isShortsAutoScrollEnabled());
++        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
++                .putString("last_profile_name", "profile_a").commit();
++        tweaks.onProfileChanged();
++        assertFalse(tweaks.isShortsAutoScrollEnabled());
++        assertTrue(tweaks.isLoopShortsEnabled());
++
++        // Toggle auto-scroll on profile_a and switch immediately without draining the Looper.
++        tweaks.setShortsAutoScrollEnabled(true);
++        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
++                .putString("last_profile_name", "profile_b").commit();
++        tweaks.onProfileChanged();
++        assertTrue(tweaks.isShortsAutoScrollEnabled());
++        context.getSharedPreferences(context.getPackageName() + "_preferences", 0).edit()
++                .putString("last_profile_name", "profile_a").commit();
++        tweaks.onProfileChanged();
++        assertTrue(tweaks.isShortsAutoScrollEnabled());
++        assertFalse(tweaks.isLoopShortsEnabled());
++    }
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreparationLifecycleTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreparationLifecycleTest.java
 new file mode 100644
-index 000000000..cad4df88e
+index 000000000..dd4a5355b
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreparationLifecycleTest.java
-@@ -0,0 +1,373 @@
+@@ -0,0 +1,409 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import android.content.Context;
@@ -2606,6 +2877,42 @@ index 000000000..cad4df88e
 +        fixture.presenter.onFinish();
 +    }
 +
++    @Test public void regularVideoResetsPreparedShortWithoutConsumingOrLoggingMiss() throws Exception {
++        List<String> events = new ArrayList<>();
++        set(controller, "mNextVideoPreloader", new NextVideoPreloader<>(id -> {
++            preparations.incrementAndGet();
++            return pending;
++        }, () -> 0, value -> true, (event, elapsedMs) -> events.add(event)));
++
++        // Pending Short preparation is cancelled without consume_* events when opening a regular video.
++        startPreparation();
++        assertTrue(pending.hasObservers());
++        Video regular = video("regular");
++        regular.isShorts = false;
++        current = regular;
++        loadFormats(controller, regular);
++        assertFalse(pending.hasObservers());
++        assertEquals(1, foreground.get());
++        assertEquals(java.util.Arrays.asList("prepare_start", "prepare_cancel"), events);
++
++        // Even a ready prepared Short with the same videoId is cleared rather than consumed by a regular video.
++        events.clear();
++        pending = PublishSubject.create();
++        current = video("current");
++        startPreparation();
++        Constructor<?> constructor = PreparedShort.class.getDeclaredConstructors()[0];
++        constructor.setAccessible(true);
++        pending.onNext((PreparedShort) constructor.newInstance(format("next"),
++                "prepared-nonce", YouTubeSignInService.instance().getSelectedAccount()));
++        Video regularSameId = video("next");
++        regularSameId.isShorts = false;
++        current = regularSameId;
++        loadFormats(controller, regularSameId);
++        assertEquals(2, foreground.get());
++        assertEquals(java.util.Arrays.asList("prepare_start", "prepare_ready"), events);
++        controller.onFinish();
++    }
++
 +    private class PresenterFixture {
 +        final PlaybackPresenter presenter;
 +        final VideoLoaderController loader;
@@ -2710,10 +3017,10 @@ index 000000000..cad4df88e
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/VideoShortsClassificationTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/VideoShortsClassificationTest.java
 new file mode 100644
-index 000000000..b420653a1
+index 000000000..25abe740d
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/VideoShortsClassificationTest.java
-@@ -0,0 +1,152 @@
+@@ -0,0 +1,176 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat;
@@ -2846,9 +3153,33 @@ index 000000000..b420653a1
 +        Video live = video("live", false);
 +        live.isLive = true;
 +        live.setGroup(group);
++        assertFalse(live.isShorts);
 +        assertFalse(live.isShorts());
 +        assertFalse(SimpleMediaItem.from(live).isShorts());
 +        assertFalse(Video.fromString(live.toString()).isShorts());
++    }
++
++    @Test public void liveMediaItemAndFormatSyncClearPublicShortsField() {
++        MediaItem liveShortItem = (MediaItem) Proxy.newProxyInstance(MediaItem.class.getClassLoader(),
++                new Class<?>[]{MediaItem.class}, (proxy, method, args) -> {
++                    if ("getVideoId".equals(method.getName())) return "live-item";
++                    if ("isLive".equals(method.getName()) || "isShorts".equals(method.getName())) return true;
++                    return defaultValue(method.getReturnType());
++                });
++        Video fromItem = Video.from(liveShortItem);
++        assertFalse(fromItem.isShorts);
++        assertFalse(fromItem.isShorts());
++
++        Video becameLive = video("became-live", true);
++        MediaItemFormatInfo liveFormat = (MediaItemFormatInfo) Proxy.newProxyInstance(MediaItemFormatInfo.class.getClassLoader(),
++                new Class<?>[]{MediaItemFormatInfo.class}, (proxy, method, args) -> {
++                    if ("isLive".equals(method.getName())) return true;
++                    return defaultValue(method.getReturnType());
++                });
++        becameLive.sync(liveFormat);
++        assertTrue(becameLive.isLive);
++        assertFalse(becameLive.isShorts);
++        assertFalse(becameLive.isShorts());
 +    }
 +
 +    private static Video video(String id, boolean shorts) {

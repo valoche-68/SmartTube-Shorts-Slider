@@ -130,9 +130,33 @@ public class VideoShortsClassificationTest {
         Video live = video("live", false);
         live.isLive = true;
         live.setGroup(group);
+        assertFalse(live.isShorts);
         assertFalse(live.isShorts());
         assertFalse(SimpleMediaItem.from(live).isShorts());
         assertFalse(Video.fromString(live.toString()).isShorts());
+    }
+
+    @Test public void liveMediaItemAndFormatSyncClearPublicShortsField() {
+        MediaItem liveShortItem = (MediaItem) Proxy.newProxyInstance(MediaItem.class.getClassLoader(),
+                new Class<?>[]{MediaItem.class}, (proxy, method, args) -> {
+                    if ("getVideoId".equals(method.getName())) return "live-item";
+                    if ("isLive".equals(method.getName()) || "isShorts".equals(method.getName())) return true;
+                    return defaultValue(method.getReturnType());
+                });
+        Video fromItem = Video.from(liveShortItem);
+        assertFalse(fromItem.isShorts);
+        assertFalse(fromItem.isShorts());
+
+        Video becameLive = video("became-live", true);
+        MediaItemFormatInfo liveFormat = (MediaItemFormatInfo) Proxy.newProxyInstance(MediaItemFormatInfo.class.getClassLoader(),
+                new Class<?>[]{MediaItemFormatInfo.class}, (proxy, method, args) -> {
+                    if ("isLive".equals(method.getName())) return true;
+                    return defaultValue(method.getReturnType());
+                });
+        becameLive.sync(liveFormat);
+        assertTrue(becameLive.isLive);
+        assertFalse(becameLive.isShorts);
+        assertFalse(becameLive.isShorts());
     }
 
     private static Video video(String id, boolean shorts) {

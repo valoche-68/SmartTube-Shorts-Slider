@@ -48,6 +48,7 @@ public class SuggestionsController extends BasePlayerController {
     private int mFocusCount;
     private int mNextRetryCount;
     private Video mPendingShortsVideo;
+    private Video mMetadataUnavailableVideo;
     private OnNextVideo mPendingShortsCallback;
     private boolean mPendingShortsAutomatic;
     private Disposable mShortsContinuationAction;
@@ -85,6 +86,7 @@ public class SuggestionsController extends BasePlayerController {
     public void onNewVideo(Video video) {
         // Remote control fix. Slow network fix. Suggestions may still be loading.
         // This could lead to changing current video info (title, id etc) to wrong one.
+        mMetadataUnavailableVideo = null;
         cancelShortsRequest();
         disposeActions();
         //mCurrentGroup = video.getGroup(); // disable garbage collected
@@ -107,12 +109,14 @@ public class SuggestionsController extends BasePlayerController {
 
     @Override
     public void onEngineReleased() {
+        mMetadataUnavailableVideo = null;
         cancelShortsRequest();
         disposeActions();
     }
 
     @Override
     public void onFinish() {
+        mMetadataUnavailableVideo = null;
         cancelShortsRequest();
         disposeActions();
     }
@@ -264,6 +268,10 @@ public class SuggestionsController extends BasePlayerController {
 
     public void loadSuggestions(Video video) {
         if (isEmbedPlayer()) {
+            mMetadataUnavailableVideo = video;
+            if (mPendingShortsVideo == video) {
+                resolveShortsRequest();
+            }
             return;
         }
 
@@ -279,15 +287,26 @@ public class SuggestionsController extends BasePlayerController {
             return;
         }
 
+        if (mMetadataUnavailableVideo == video) {
+            mMetadataUnavailableVideo = null;
+        }
+
         Observable<MediaItemMetadata> observable;
 
         // NOTE: Load suggestions from mediaItem isn't robust. Because playlistId may be initialized from RemoteControlManager.
         // Video might be loaded from Channels section (has playlistParams)
         observable = mMediaItemService.getMetadataObserve(video.videoId, video.getPlaylistId(), video.playlistIndex, video.playlistParams);
 
+        final boolean[] emitted = {false};
         Disposable metadataAction = observable
                 .subscribe(
-                        callback::onMetadata,
+                        metadata -> {
+                            emitted[0] = true;
+                            if (mMetadataUnavailableVideo == video) {
+                                mMetadataUnavailableVideo = null;
+                            }
+                            callback.onMetadata(metadata);
+                        },
                         error -> {
                             // Usual errors here is something with title parsing
                             String message = error.getMessage();
@@ -296,13 +315,23 @@ public class SuggestionsController extends BasePlayerController {
                                 MessageHelpers.showLongMessage(getContext(), "loadSuggestions error: %s", message);
                             }
                             error.printStackTrace();
-                            if (mPendingShortsVideo == video) {
-                                finishShortsRequest(null);
-                            }
+                            metadataUnavailable(video);
+                        },
+                        () -> {
+                            if (!emitted[0]) metadataUnavailable(video);
                         }
                 );
 
         mActions.add(metadataAction);
+    }
+
+    private void metadataUnavailable(Video video) {
+        if (video != null && (getVideo() == video || mPendingShortsVideo == video)) {
+            mMetadataUnavailableVideo = video;
+            if (mPendingShortsVideo == video) {
+                resolveShortsRequest();
+            }
+        }
     }
 
     public Video getNext() {
@@ -439,6 +468,9 @@ public class SuggestionsController extends BasePlayerController {
 
     @Override
     public void onMetadata(MediaItemMetadata metadata) {
+        if (mMetadataUnavailableVideo == getVideo()) {
+            mMetadataUnavailableVideo = null;
+        }
         resolveShortsRequest();
     }
 
@@ -466,7 +498,7 @@ public class SuggestionsController extends BasePlayerController {
                 return;
             }
             continueShortsSource(source, current);
-        } else if (current.isSynced) {
+        } else if (current.isSynced || mMetadataUnavailableVideo == current) {
             finishShortsRequest(null);
         }
         // The existing metadata request calls onMetadata when its suggestions are ready.

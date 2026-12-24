@@ -18,7 +18,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Proxy;
 import java.util.ArrayList;
 import java.util.Arrays;
-import java.util.Collections;
+import com.liskovsoft.youtubeapi.videoinfo.models.TranslationLanguage;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -172,7 +172,35 @@ public class PreparationStrategyTest {
         }
     }
 
-    @Test public void preparationReusesRetrofitProxiesWithoutSharingMutableState() throws Exception {
+    @Test public void languageLookupIsBoundedAndDoesNotMutateTheSourceList() throws Exception {
+        Class<?> type = VideoInfoService.class.getDeclaredField("mLanguages").getType();
+        java.lang.reflect.Constructor<?> constructor = type.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        java.lang.reflect.Method start = type.getDeclaredMethod("start");
+        java.lang.reflect.Method finish = type.getDeclaredMethod("finish", List.class);
+        start.setAccessible(true);
+        finish.setAccessible(true);
+        Object cache = constructor.newInstance();
+        assertEquals(true, start.invoke(cache));
+        assertEquals(false, start.invoke(cache)); // Concurrent speculative request.
+        finish.invoke(cache, (Object) null);
+        assertEquals(true, start.invoke(cache));
+        finish.invoke(cache, (Object) null);
+        assertEquals(false, start.invoke(cache)); // Network failure budget exhausted.
+
+        cache = constructor.newInstance();
+        assertEquals(true, start.invoke(cache));
+        List<TranslationLanguage> languages = new ArrayList<>();
+        languages.add(new TranslationLanguage());
+        finish.invoke(cache, languages);
+        languages.clear();
+        assertEquals(false, start.invoke(cache));
+        Field stored = type.getDeclaredField("languages");
+        stored.setAccessible(true);
+        assertEquals(1, ((List<?>) stored.get(cache)).size());
+    }
+
+    @Test public void preparationReusesRetrofitProxiesWithoutSharingPlaybackState() throws Exception {
         VideoInfoService singleton = VideoInfoService.instance();
         VideoInfoService first = VideoInfoService.createForPreparation();
         VideoInfoService second = VideoInfoService.createForPreparation();
@@ -200,25 +228,21 @@ public class PreparationStrategyTest {
         assertSame(sharedFileApi, fileApiField.get(second));
 
         Field useAuthField = VideoInfoService.class.getDeclaredField("mUseAuth");
-        Field attemptsField = VideoInfoService.class.getDeclaredField("mTranslationLanguagesAttempts");
-        Field langsField = VideoInfoService.class.getDeclaredField("mCachedTranslationLanguages");
+        Field langsField = VideoInfoService.class.getDeclaredField("mLanguages");
         Field restrictedField = VideoInfoService.class.getDeclaredField("mIsRestrictedVideosAllowed");
         useAuthField.setAccessible(true);
-        attemptsField.setAccessible(true);
         langsField.setAccessible(true);
         restrictedField.setAccessible(true);
 
         first.allowRestrictedVideos(false);
         useAuthField.setBoolean(first, true);
-        attemptsField.setInt(first, 2);
-        langsField.set(first, Collections.emptyList());
+        assertSame(langsField.get(first), langsField.get(second));
+        assertNotSame(langsField.get(first), langsField.get(singleton));
 
         assertFalse(restrictedField.getBoolean(first));
         assertTrue(restrictedField.getBoolean(second));
         assertTrue(restrictedField.getBoolean(singleton));
         assertFalse(useAuthField.getBoolean(second));
-        assertEquals(0, attemptsField.getInt(second));
-        assertNull(langsField.get(second));
 
         VideoInfoService[] concurrent = new VideoInfoService[4];
         AtomicReference<Throwable> failure = new AtomicReference<>();

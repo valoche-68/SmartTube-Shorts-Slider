@@ -1,15 +1,10 @@
-name: Build verified stable and beta releases
+name: Build verified stable releases
 
 on:
   schedule:
     - cron: '17 */6 * * *'
   workflow_dispatch:
     inputs:
-      channel:
-        description: Channel
-        type: choice
-        options: [all, stable, beta]
-        default: all
       retry:
         description: Retry a previously failed source revision
         type: boolean
@@ -43,14 +38,13 @@ jobs:
         run: |
           python3 .github/scripts/check_sensitive_files.py
           python3 -m unittest discover -s tools/tests -v
-      - name: Build, verify, then publish exact upstream releases
+      - name: Build, verify, then publish the official stable release with Slider patches
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
           KEY_STORE_PASSWORD: ${{ secrets.KEY_STORE_PASSWORD }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           ALIAS: ${{ secrets.ALIAS }}
-          CHANNEL: ${{ inputs.channel || 'all' }}
           RETRY: ${{ inputs.retry || false }}
         run: |
           git config user.name 'github-actions[bot]'
@@ -58,7 +52,7 @@ jobs:
           gh auth setup-git
           retry_args=()
           if [ "$RETRY" = true ]; then retry_args+=(--retry); fi
-          python3 .github/scripts/release.py automate --channel "$CHANNEL" "${retry_args[@]}"
+          python3 .github/scripts/release.py automate --channel stable "${retry_args[@]}"
       - name: Remove temporary signing material
         if: always()
         run: |
@@ -68,7 +62,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
         with:
           name: validated-release-assets
-          path: release-build/*/release_assets/
+          path: release-build/stable/release_assets/
           retention-days: 30
           if-no-files-found: ignore
       - name: Keep test reports
@@ -77,8 +71,8 @@ jobs:
         with:
           name: release-test-reports
           path: |
-            release-build/*/common/build/reports/tests/
-            release-build/*/MediaServiceCore/youtubeapi/build/reports/tests/
-            release-build/*/exoplayer-amzn-2.10.6/library/sabr/build/reports/tests/
+            release-build/stable/common/build/reports/tests/
+            release-build/stable/MediaServiceCore/youtubeapi/build/reports/tests/
+            release-build/stable/exoplayer-amzn-2.10.6/library/sabr/build/reports/tests/
           retention-days: 30
           if-no-files-found: ignore

@@ -69,13 +69,42 @@ class ConfigureTest(unittest.TestCase):
         with self.assertRaises(cfg.ConfigError):
             cfg.undo(backup, {'schema': 1, 'package': PKG, 'profile': '', 'changes': changes})
 
-    def test_archive_and_old_fork_rejections(self):
+    def test_archive_non_stable_and_old_fork_rejections(self):
         for entries in ({'../escape': b'x'}, {'/absolute': b'x'}, {'nothing': b'x'}):
             with self.assertRaises(cfg.ConfigError): cfg.Backup(archive(entries), PKG)
         backup = cfg.Backup(fixture(), PKG)
         backup.set_slot(cfg.TWEAKS, 61, 'true')
         with self.assertRaises(cfg.ConfigError): cfg.Backup(backup.encode(), PKG)
+        # Non-stable package parameter or non-stable backup ZIP is explicitly rejected.
         with self.assertRaises(cfg.ConfigError): cfg.Backup(fixture(), 'org.smarttube.beta')
+        with self.assertRaises(cfg.ConfigError): cfg.Backup(fixture(package='org.smarttube.beta'), 'org.smarttube.beta')
+        with self.assertRaisesRegex(cfg.ConfigError, 'non stable'):
+            cfg.Backup(fixture(package='org.smarttube.beta'), PKG)
+        # Mixed archive containing both stable and beta preferences is rejected.
+        mixed = {}
+        with zipfile.ZipFile(io.BytesIO(fixture(package=PKG))) as stable_zip:
+            for name in stable_zip.namelist(): mixed[name] = stable_zip.read(name)
+        with zipfile.ZipFile(io.BytesIO(fixture(package='org.smarttube.beta'))) as beta_zip:
+            for name in beta_zip.namelist(): mixed[name] = beta_zip.read(name)
+        with self.assertRaisesRegex(cfg.ConfigError, 'non stable'):
+            cfg.Backup(archive(mixed), PKG)
+
+    def test_non_stable_channels_and_conflicting_flags_are_explicitly_rejected(self):
+        for bad in ('beta', 'all', 'STABLE'):
+            with self.subTest(channel=bad), patch('sys.stderr', new=io.StringIO()) as err:
+                with self.assertRaises(SystemExit) as ctx:
+                    cfg.main(['--channel', bad, '--status'])
+                self.assertEqual(ctx.exception.code, 2)
+                self.assertIn('stable', err.getvalue())
+        with patch('sys.stdout', new=io.StringIO()) as out:
+            with self.assertRaises(SystemExit) as ctx:
+                cfg.main(['--help'])
+            self.assertEqual(ctx.exception.code, 0)
+            self.assertNotIn('beta', out.getvalue().lower())
+        with patch('sys.stderr', new=io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                cfg.main(['--undo', 'undo.json', '--navigation', 'up-down'])
+            self.assertEqual(ctx.exception.code, 2)
 
     def test_dry_run_writes_nothing_and_unknown_version_is_rejected(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -104,30 +133,44 @@ class ConfigureTest(unittest.TestCase):
         self.assertEqual(backup.effective('vertical'), 'false')
         self.assertEqual(backup.effective('horizontal'), 'false')
 
-    def test_3268_backup_is_supported_for_both_channels_without_modifying_the_original(self):
-        for channel in ('stable', 'beta'):
-            for legacy in (False, True):
-                with self.subTest(channel=channel, legacy=legacy), tempfile.TemporaryDirectory() as folder:
-                    package = 'org.smarttube.' + channel
-                    original = fixture(legacy=legacy, package=package, version_code=2458)
-                    source = Path(folder) / 'backup.zip'
-                    source.write_bytes(original)
-                    target = Path(folder) / 'result'
-                    self.assertEqual(cfg.main(['--backup', str(source), '--version', '32.68',
-                                              '--channel', channel, '--navigation', 'up-down',
-                                              '--autoplay', 'on', '--section', 'on', '--output', str(target)]), 0)
-                    self.assertEqual(source.read_bytes(), original)
-                    self.assertEqual((target / 'original.zip').read_bytes(), original)
-                    backup = cfg.Backup((target / 'configured.zip').read_bytes(), package)
-                    self.assertEqual(backup.get_slot(cfg.GENERAL, 39), '2458')
-                    self.assertEqual(backup.effective('vertical'), 'true')
-                    self.assertEqual(backup.effective('horizontal'), 'false')
-                    self.assertEqual(backup.effective('loop'), 'false')
-                    self.assertEqual(backup.effective('playback'), '2')
-                    self.assertEqual(backup.effective('section'), 'true')
+    def test_3268_stable_backup_is_supported_and_beta_backup_is_rejected(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), tempfile.TemporaryDirectory() as folder:
+                original = fixture(legacy=legacy, package=PKG, profile='salon_é', version_code=2458)
+                source = Path(folder) / 'backup.zip'
+                source.write_bytes(original)
+                target = Path(folder) / 'result'
+                self.assertEqual(cfg.main(['--backup', str(source), '--version', '32.68',
+                                          '--channel', 'stable', '--navigation', 'up-down',
+                                          '--autoplay', 'on', '--section', 'on', '--output', str(target)]), 0)
+                self.assertEqual(source.read_bytes(), original)
+                self.assertEqual((target / 'original.zip').read_bytes(), original)
+                backup = cfg.Backup((target / 'configured.zip').read_bytes(), PKG)
+                self.assertEqual(backup.get_slot(cfg.GENERAL, 39), '2458')
+                self.assertEqual(backup.effective('vertical'), 'true')
+                self.assertEqual(backup.effective('horizontal'), 'false')
+                self.assertEqual(backup.effective('loop'), 'false')
+                self.assertEqual(backup.effective('playback'), '2')
+                self.assertEqual(backup.effective('section'), 'true')
+                # Undo round-trip with UTF-8 profile name.
+                undone = Path(folder) / 'undone'
+                self.assertEqual(cfg.main(['--backup', str(target / 'configured.zip'), '--version', '32.68',
+                                          '--undo', str(target / 'undo.json'), '--output', str(undone)]), 0)
+                restored = cfg.Backup((undone / 'configured.zip').read_bytes(), PKG)
+                self.assertEqual(restored.state(), cfg.Backup(original, PKG).state())
+        with tempfile.TemporaryDirectory() as folder:
+            beta_source = Path(folder) / 'beta.zip'
+            beta_source.write_bytes(fixture(package='org.smarttube.beta', version_code=2458))
+            target = Path(folder) / 'result'
+            with self.assertRaisesRegex(cfg.ConfigError, 'non stable'):
+                cfg.main(['--backup', str(beta_source), '--version', '32.68',
+                          '--channel', 'stable', '--navigation', 'up-down', '--output', str(target)])
+            self.assertFalse(target.exists())
 
-    def test_3268_version_validation_rejects_different_codes_and_custom_builds(self):
+    def test_3268_version_validation_rejects_different_codes_custom_builds_and_beta(self):
         adb = cfg.Adb.__new__(cfg.Adb)
+        with self.assertRaises(cfg.ConfigError):
+            adb.version('org.smarttube.beta')
         for name, code, valid in (('32.68', 2458, True), ('32.68', 2457, False),
                                    ('32.68-slider.4', 245804, False), ('32.69', 2459, False)):
             with self.subTest(name=name, code=code):
@@ -145,3 +188,14 @@ class ConfigureTest(unittest.TestCase):
                 cfg.main(['--backup', str(source), '--version', '32.68', '--navigation', 'up-down',
                           '--output', str(target)])
             self.assertFalse(target.exists())
+
+    def test_undo_rejects_non_stable_or_malformed_journal(self):
+        backup = cfg.Backup(fixture(), PKG)
+        for bad in (
+            'not-a-dict',
+            {'schema': 1, 'package': 'org.smarttube.beta', 'profile': '', 'changes': {}},
+            {'schema': 1, 'package': PKG, 'profile': '', 'changes': 'bad'},
+            {'schema': 1, 'package': PKG, 'profile': '', 'changes': {'vertical': 'bad'}},
+        ):
+            with self.subTest(record=bad), self.assertRaises(cfg.ConfigError):
+                cfg.undo(backup, bad)

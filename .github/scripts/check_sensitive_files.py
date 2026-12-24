@@ -18,7 +18,8 @@ def private_path(name):
 
 SECRET = re.compile(rb"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----|"
                     rb"gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{70,}|"
-                    rb"(?im:^\s*(?:storePassword|keyPassword)\s*=\s*[\"\'][^\"\'\r\n]{6,}[\"\'])")
+                    rb"(?im:^[ \t]*(?:storePassword|keyPassword)[ \t]*[=:][ \t]*"
+                    rb"(?!keystoreProperties\[|System\.getenv\(|\$\{[A-Za-z_][A-Za-z0-9_]*\}[ \t]*\r?$)\S)")
 
 
 def check(staged=False):

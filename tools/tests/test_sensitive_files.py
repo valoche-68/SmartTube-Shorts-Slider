@@ -20,6 +20,13 @@ class SensitiveFilesTest(unittest.TestCase):
         self.assertTrue(guard.SECRET.search(('ghp_' + 'a' * 40).encode()))
         self.assertFalse(guard.SECRET.search(b"storePassword = keystoreProperties['storePassword']"))
 
+    def test_signing_properties_require_indirection(self):
+        for key in (b'storePassword', b'keyPassword'):
+            for value in (b'=plain', b'=$plain', b': quoted', b" = 'abc'", b' = "abc"'):
+                self.assertTrue(guard.SECRET.search(key + value))
+            for value in (b'=', b'=   ', b'=\nnext=value', b'= System.getenv("SIGNING")', b'= ${SIGNING}'):
+                self.assertFalse(guard.SECRET.search(key + value))
+
     def test_forced_staging_of_private_file_is_blocked(self):
         with tempfile.TemporaryDirectory() as folder:
             subprocess.run(['git', 'init', '-q', folder], check=True)

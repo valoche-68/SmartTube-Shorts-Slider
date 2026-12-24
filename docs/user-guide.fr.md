@@ -30,7 +30,7 @@ Les préférences natives existent dans les bases étudiées, mais les essais ra
 
 ## Télécharger et mettre à jour
 
-**[Dernière stable](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases/latest)** · **[Bêtas et toutes les versions](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases)**
+**[Dernière stable](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases/latest)** · [Toutes les versions](https://github.com/valoche-68/SmartTube-Shorts-Slider/releases)
 
 **Installation guidée depuis le PC :** [copier-coller une commande ADB](install.fr.md) · [voir le script complet](../tools/install_slider.py). Elle installe notre APK stable, détecte l’architecture et ne lance pas l’application.
 
@@ -45,20 +45,20 @@ Le modèle commercial ne suffit pas toujours à choisir : un appareil 64 bits pe
 
 ### Installer et mettre à jour
 
-Les identifiants Android sont `org.smarttube.stable` et `org.smarttube.beta`. Les mises à jour de Shorts Slider utilisent le certificat publié ci-dessous. Une mise à jour de même identifiant et même signature conserve les données : **ne désinstallez pas l’application pour la mettre à jour**. Gardez une sauvegarde récente.
+L’identifiant Android est `org.smarttube.stable`. Les mises à jour de Shorts Slider utilisent le certificat publié ci-dessous. Une mise à jour de même identifiant et même signature conserve les données : **ne désinstallez pas l’application pour la mettre à jour**. Gardez une sauvegarde récente.
 
 ### Vous utilisez l’application officielle
 
-L’identifiant Android est le même, mais la signature est différente : les deux versions du même canal ne peuvent pas cohabiter ou se remplacer directement. Les réglages et le script officiels ne sont pas une alternative validée pour obtenir le comportement de Shorts Slider : voir [leurs limites](official-settings.fr.md).
+Les APK stables officiels ont le même identifiant Android (`org.smarttube.stable`), mais une signature différente : les deux versions ne peuvent pas cohabiter ou se remplacer directement. Les réglages et le script officiels ne sont pas une alternative validée pour obtenir le comportement de Shorts Slider : voir [leurs limites](official-settings.fr.md).
 
-Si vous choisissez le fork, créez une sauvegarde complète, copiez-la sur votre PC, vérifiez que le ZIP est lisible et conservez les fichiers de comptes avec précaution. Téléchargez et vérifiez le nouvel APK avant toute désinstallation. Une signature de debug différente nécessite également une migration ; le projet ne promet pas une mise à jour directe dans ce cas. Voir le [guide de migration](migration.fr.md).
+En cas de migration, créez une sauvegarde complète, copiez-la sur votre PC, vérifiez que le ZIP est lisible et conservez les fichiers de comptes avec précaution. Passer d’un autre identifiant de paquet ou d’une signature différente (officielle ou debug) vers `org.smarttube.stable` ne transfère pas automatiquement les données ; voir le [guide de migration](migration.fr.md).
 
 ## Des publications vérifiables
 
-- Deux canaux : chaque stable et chaque bêta provient du **tag officiel correspondant**, avec ses sous-modules épinglés et nos modifications versionnées.
+- Canal stable uniquement : chaque publication provient du **tag officiel stable correspondant**, avec ses sous-modules épinglés et nos modifications versionnées.
 - Recherche de nouvelles releases toutes les six heures. Si les sources changent de façon incompatible, la publication est bloquée ; aucune fusion forcée de `master`.
 - Un même échec n’est pas relancé en boucle : il faut une nouvelle source, une nouvelle révision des modifications ou une relance manuelle.
-- Contrôle des versions, identifiants, architectures, adresses de mise à jour et signatures des APK avant publication.
+- Contrôle de la version, de l’identifiant, des architectures, des adresses de mise à jour et de la signature des APK avant publication.
 - Chaque release contient `build-info.json` et `SHA256SUMS`, ainsi que des liens vers les rapports VirusTotal lorsqu’ils sont disponibles. **Aucun score antivirus n’est inventé.**
 
 ### Certificat de signature
@@ -69,7 +69,7 @@ Empreinte SHA-256 :
 80a1a2db29be237b85486957804c21ddfa1a6c0371b93f2bd293e134aa138838
 ```
 
-La publication automatique ne garantit pas la compatibilité de toutes les futures modifications officielles. Les essais sur les appareils restent utiles, notamment pour les bêtas.
+La publication automatique ne garantit pas la compatibilité de toutes les futures modifications officielles. Les essais sur les appareils restent utiles.
 
 ## Développer et contribuer
 
