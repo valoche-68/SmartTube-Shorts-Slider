@@ -246,6 +246,24 @@ else:
         self.assertTrue(any('--cask' in args and 'android-platform-tools' in args for args in commands))
         self.assertFalse(any(name == 'sudo' for name, _ in events))
 
+    def test_macos_existing_brew_outside_path_installs_only_missing_adb(self):
+        self.env['SMARTTUBE_SETUP_OS'] = 'Darwin'
+        self.executable('python3')
+        for location in ('apple brew', 'intel brew'):
+            with self.subTest(location=location):
+                self.events.unlink(missing_ok=True)
+                self.executable('brew')
+                brew = self.root / location / 'bin' / 'brew'
+                brew.parent.mkdir(parents=True)
+                (self.bin / 'brew').rename(brew)
+                result, events = self.launch('--channel', 'stable')
+                self.assert_launched(result, events)
+                self.assertEqual([args for name, args in events if name == 'brew'],
+                                 [['--prefix'], ['install', '--cask', 'android-platform-tools']])
+                self.assertFalse(any(name in ('sudo', 'bootstrap-brew') for name, _ in events))
+                brew.unlink()
+                (self.root / 'homebrew prefix' / 'bin' / 'adb').unlink()
+
     def test_macos_bootstraps_missing_homebrew_from_official_installer(self):
         self.env['SMARTTUBE_SETUP_OS'] = 'Darwin'
         result, events = self.launch()

@@ -57,6 +57,8 @@ Une version officielle de code `N` et une révision `R` du fork produisent `N * 
 
 ## Automatisation GitHub
 
+GitHub Actions utilise uniquement Linux et Windows. Les tests Unix simulent les commandes de macOS et de Homebrew avec des fichiers locaux. Ils ne valident pas l’installation sur un vrai Mac.
+
 Le workflow `release-shorts-slider.yml` s’exécute toutes les six heures ou manuellement (avec le seul paramètre `retry`, sans paramètre `channel`). Il consulte les releases officielles stables, ignore annonces, brouillons, préversions et alias, choisit le tag officiel stable exact, initialise les sous-modules, applique les patchs, lance les tests et construit les APK stables. `CI.yml` valide les tests Python, l’aide des lanceurs, les fichiers sensibles et l’application Android stable, avec un mode manuel facultatif `build_install_apk` pour construire des APK stables signés sans publication. Les secrets de signature n’apparaissent ni dans les commandes interpolées ni dans les fichiers publiés.
 
 La publication passe par un brouillon dont les fichiers sont téléchargés et comparés avant exposition. Le tag référence le commit de source compilé. Les métadonnées OTA ne changent qu'après publication vérifiée. Le manifeste stable (`smarttube_stable.json`) est aussi disponible sous l'alias `smarttube_stable2.json`.

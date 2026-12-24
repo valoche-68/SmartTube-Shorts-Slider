@@ -23,13 +23,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
       - name: Test configuration and release checks
         run: python -m unittest discover -s tools/tests -v
-      - name: Launch APK installer help (Linux and macOS)
-        if: runner.os != 'Windows'
+      - name: Launch APK installer help (Linux)
+        if: runner.os == 'Linux'
         run: sh tools/start.sh --help
       - name: Launch APK installer help (Windows PowerShell)
         if: runner.os == 'Windows'

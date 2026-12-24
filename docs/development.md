@@ -57,6 +57,8 @@ An official version code `N` and fork revision `R` produce `N * 100 + R`, with `
 
 ## GitHub automation
 
+GitHub Actions runs on Linux and Windows only. The Unix tests simulate macOS and Homebrew with local fixtures. They do not validate installation on a real Mac.
+
 The `release-shorts-slider.yml` workflow runs every six hours or manually (with only the `retry` input; there is no `channel` input). It checks official stable releases, ignores announcements, drafts, prereleases and aliases, selects the exact official stable tag, initializes submodules, applies patches, runs tests and builds stable APKs. `CI.yml` validates Python tests, launcher help, sensitive files and the stable Android app, with an optional manual `build_install_apk` mode to build signed stable APKs without publishing. Signing secrets do not appear in interpolated commands or published files.
 
 Publication uses a draft whose files are downloaded and compared before it becomes public. The tag points to the compiled source commit. OTA metadata changes only after verified publication. The stable manifest (`smarttube_stable.json`) is also available under the `smarttube_stable2.json` alias.
