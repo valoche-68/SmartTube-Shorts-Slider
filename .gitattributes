@@ -1,0 +1,8 @@
+# Preserve the reviewed patches byte for byte, including upstream CRLF context.
+fork/*.patch -text -whitespace
+# This file participates in the same byte-level digest on all platforms.
+fork/config.json text eol=lf
+# Upstream uses CRLF in these source files; it is not trailing whitespace.
+*.java whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+*.gradle whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+*.xml whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

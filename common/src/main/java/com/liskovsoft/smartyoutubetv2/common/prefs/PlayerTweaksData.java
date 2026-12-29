@@ -577,7 +577,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
 
     public void setLoopShortsEnabled(boolean enable) {
         mIsLoopShortsEnabled = enable;
-        persistData();
+        persistShortsNow();
     }
 
     public boolean isQuickSkipShortsEnabled() {
@@ -587,7 +587,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
     public void setQuickSkipShortsEnabled(boolean enable) {
         resetSkipShortsSettings();
         mIsQuickSkipShortsEnabled = enable;
-        persistData();
+        persistShortsNow();
     }
 
     public boolean isQuickSkipShortsAltEnabled() {
@@ -597,7 +597,36 @@ public class PlayerTweaksData implements ProfileChangeListener {
     public void setQuickSkipShortsAltEnabled(boolean enable) {
         resetSkipShortsSettings();
         mIsQuickSkipShortsAltEnabled = enable;
-        persistData();
+        persistShortsNow();
+    }
+
+    public boolean isShortsButtonVisible() {
+        return !"false".equals(mPrefs.getProfileData("shorts_slider_button_visible"));
+    }
+
+    public void setShortsButtonVisible(boolean visible) {
+        mPrefs.setProfileData("shorts_slider_button_visible", Boolean.toString(visible));
+    }
+
+    public boolean isShortsPreparationEnabled() {
+        return !"false".equals(mPrefs.getProfileData("shorts_slider_preparation_enabled"));
+    }
+
+    public void setShortsPreparationEnabled(boolean enabled) {
+        mPrefs.setProfileData("shorts_slider_preparation_enabled", Boolean.toString(enabled));
+    }
+
+    public boolean isShortsAutoScrollEnabled() {
+        return !mIsLoopShortsEnabled;
+    }
+
+    public void setShortsAutoScrollEnabled(boolean enable) {
+        setLoopShortsEnabled(!enable);
+    }
+
+    private void persistShortsNow() {
+        Utils.removeCallbacks(mPersistDataInt);
+        persistDataInt();
     }
 
     private void resetSkipShortsSettings() {
@@ -768,8 +797,8 @@ public class PlayerTweaksData implements ProfileChangeListener {
         mIsSyncRowButtonIndexEnabled = Helpers.parseBoolean(split, 41, true);
         mIsUnsafeAudioFormatsEnabled = Helpers.parseBoolean(split, 42, true);
         //mIsHighBitrateFormatsEnabled = Helpers.parseBoolean(split, 43, false);
-        mIsLoopShortsEnabled = Helpers.parseBoolean(split, 44, true);
-        mIsQuickSkipShortsEnabled = Helpers.parseBoolean(split, 45, true);
+        mIsLoopShortsEnabled = Helpers.parseBoolean(split, 44, false);
+        mIsQuickSkipShortsEnabled = Helpers.parseBoolean(split, 45, false);
         mIsRememberPositionOfLiveVideosEnabled = Helpers.parseBoolean(split, 46, true);
         mIsOculusQuestFixEnabled = Helpers.parseBoolean(split, 47, Utils.isOculusQuest());
         // mPlayerDataSource was here
@@ -783,15 +812,22 @@ public class PlayerTweaksData implements ProfileChangeListener {
         mIsAudioFocusEnabled = Helpers.parseBoolean(split, 54, true);
         mIsDontResizeVideoToFitDialogEnabled = Helpers.parseBoolean(split, 55, false);
         mIsSuggestionsHorizontallyScrolled = Helpers.parseBoolean(split, 56, false);
-        mIsQuickSkipShortsAltEnabled = Helpers.parseBoolean(split, 57, false);
+        mIsQuickSkipShortsAltEnabled = Helpers.parseBoolean(split, 57, true);
         mIsQuickSkipVideosAltEnabled = Helpers.parseBoolean(split, 58, false);
         mIsAudioTimeStretchingEnabled = Helpers.parseBoolean(split, 59, true);
         mIsQueueRespectsPlaybackMode = Helpers.parseBoolean(split, 60, false);
         //mIsSabrLiveEnabled = Helpers.parseBoolean(split, 61, false);
         mIsLiveEdgeEnabled = Helpers.parseBoolean(split, 62, false);
         mIsQuickSkipChaptersEnabled = Helpers.parseBoolean(split, 63, false);
-
         updateDefaultValues();
+
+        // Migrate the first fork's separate toggle once; slot 61 is cleared on save.
+        if (!"true".equals(mPrefs.getProfileData("shorts_slider_migrated")) && split != null && split.length == 62 &&
+                ("true".equals(split[61]) || "false".equals(split[61]))) {
+            mIsLoopShortsEnabled = !Helpers.parseBoolean(split, 61, false);
+            persistShortsNow();
+            mPrefs.setProfileData("shorts_slider_migrated", "true");
+        }
     }
 
     public void persistNow() {
