@@ -64,5 +64,10 @@
     "status": "published",
     "tag": "32.99s",
     "run_id": "50299430119"
+  },
+  "stable:301b8a69c1556541991a5e4a5dc89c5f6fd56e1d:f5967f2718ce28f32750ef282ac30718b5cc4b4382546e2852eb13745dd91c61": {
+    "status": "failed",
+    "tag": "33.07s",
+    "run_id": "52602651201"
   }
 }
