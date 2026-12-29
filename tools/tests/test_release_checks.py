@@ -200,6 +200,8 @@ class ReleaseChecksTest(unittest.TestCase):
                 (upstream / f'common/src/{flavor}/res/values/update_urls.xml').write_text('<resources/>\n')
             (upstream / 'app.txt').write_text('upstream app\n')
             (upstream / 'PRIVACY.md').write_text('upstream privacy without fork notice\n')
+            (upstream / '.github/workflows').mkdir(parents=True)
+            (upstream / '.github/workflows/upstream.yml').write_text('name: upstream\n')
             git(upstream, 'submodule', 'add', str(media_upstream), 'MediaServiceCore')
             git(upstream, 'add', '.')
             git(upstream, 'commit', '-m', 'Upstream 32.99s')
@@ -213,6 +215,10 @@ class ReleaseChecksTest(unittest.TestCase):
             for directory in ('.github', '.githooks', 'tools', 'docs', 'fork'):
                 (fork_root / directory).mkdir()
                 (fork_root / directory / 'keep.txt').write_text(directory + '\n')
+            (fork_root / '.github/workflows').mkdir()
+            (fork_root / '.github/workflows/CI.yml').write_text('name: validation\n')
+            (fork_root / '.github/scripts').mkdir()
+            (fork_root / '.github/scripts/sabr-tests.gradle').write_text('// test configuration\n')
             for name in ('README.md', 'README.fr.md', 'LICENSE', '.gitignore', '.gitattributes'):
                 (fork_root / name).write_text(f'fork {name}\n')
             (fork_root / 'PRIVACY.md').write_text('fork privacy EN\n')
@@ -257,6 +263,10 @@ class ReleaseChecksTest(unittest.TestCase):
             )).hexdigest()
             self.assertEqual(provenance['patch_sha256'], expected_digest)
             commit = provenance['source_commit']
+            # Release tags carry build helpers. Only main owns executable workflows.
+            self.assertEqual(git(build_dir, 'ls-tree', '-r', '--name-only', commit, '.github/workflows'), '')
+            self.assertEqual(git(build_dir, 'show', f'{commit}:.github/scripts/sabr-tests.gradle'), '// test configuration')
+            self.assertTrue((fork_root / '.github/workflows/CI.yml').is_file())
             self.assertEqual(git(build_dir, 'show', f'{commit}:PRIVACY.md'), 'fork privacy EN')
             self.assertEqual(git(build_dir, 'show', f'{commit}:PRIVACY.fr.md'), 'fork privacy FR')
             self.assertEqual(json.loads(git(build_dir, 'show', f'{commit}:fork/build.json'))['tag'], 'v32.99-stable-slider.8')

@@ -252,11 +252,13 @@ def prepare(channel, upstream_tag, folder, target_tag=None):
                   'version_name': version_name, 'version_code': version_code, 'tag': target_tag,
                   'fork_commit': run('git', 'rev-parse', 'HEAD', capture=True), 'patch_sha256': patch_digest(),
                   'media_commit': run('git', 'rev-parse', 'HEAD', cwd=folder / 'MediaServiceCore', capture=True)}
-    # Release events must use this project's reviewed workflows, not upstream automation.
+    # Workflows belong on main. Copying one into a source tag can make the tag
+    # require workflow-write permission if main changed while the APKs built.
     for name in ['.github', '.githooks', 'tools', 'docs']:
         target = folder / name
         if target.exists(): shutil.rmtree(target)
-        shutil.copytree(ROOT / name, target, ignore=shutil.ignore_patterns('__pycache__'))
+        exclude = ('__pycache__', 'workflows') if name == '.github' else ('__pycache__',)
+        shutil.copytree(ROOT / name, target, ignore=shutil.ignore_patterns(*exclude))
     for name in ROOT_FILES:
         shutil.copy2(ROOT / name, folder / name)
     fork_dir = folder / 'fork'

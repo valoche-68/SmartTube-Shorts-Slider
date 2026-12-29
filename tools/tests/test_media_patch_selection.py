@@ -42,9 +42,12 @@ class MediaPatchSelectionTest(unittest.TestCase):
     def test_no_beta_publication_or_artifacts(self):
         for name in ('smarttube_beta.json', 'fork/mediaservice-beta.patch'):
             self.assertFalse((ROOT / name).exists())
-        for name in ('CI.yml', 'release-shorts-slider.yml'):
-            workflow = (ROOT / '.github/workflows' / name).read_text()
-            self.assertNotIn('beta', workflow.lower())
+        workflows = ROOT / '.github/workflows'
+        if (ROOT / 'fork/build.json').is_file():
+            self.assertFalse(workflows.exists())
+        else:
+            for name in ('CI.yml', 'release-shorts-slider.yml'):
+                self.assertNotIn('beta', (workflows / name).read_text().lower())
         state = json.loads((ROOT / '.github/release-state.json').read_text())
         self.assertTrue(all(k.startswith('stable:') for k in state))
 
