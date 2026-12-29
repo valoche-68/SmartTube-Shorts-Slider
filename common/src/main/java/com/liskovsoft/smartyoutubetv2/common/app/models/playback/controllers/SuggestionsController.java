@@ -311,7 +311,7 @@ public class SuggestionsController extends BasePlayerController {
                             // Usual errors here is something with title parsing
                             String message = error.getMessage();
                             Log.e(TAG, "loadSuggestions error: %s", message);
-                            if (!Helpers.containsAny(message, "fromNullable result is null")) {
+                            if (!Helpers.containsAny(message, RxHelper.NULL_RESULT)) {
                                 MessageHelpers.showLongMessage(getContext(), "loadSuggestions error: %s", message);
                             }
                             error.printStackTrace();
@@ -396,11 +396,13 @@ public class SuggestionsController extends BasePlayerController {
             if (group == null) {
                 break;
             }
-            // The playback view returns fresh wrappers, including a wrapper of the source row.
-            if (group == source || group.isEmpty() || (source != null && group.contains(current)) || group.isChapters()) {
+            if (group == source || group.isEmpty() || group.isChapters()) {
                 continue;
             }
-            for (Video candidate : group.getVideos()) {
+            // A wrapped source row must not rewind, but another row can extend it past the current Short.
+            int first = source != null ? group.indexOf(current) + 1 : 0;
+            for (int position = first; position < group.getSize(); position++) {
+                Video candidate = group.get(position);
                 if (isUnseenPlayableShort(candidate, current)) {
                     return candidate;
                 }

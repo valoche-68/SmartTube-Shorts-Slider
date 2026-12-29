@@ -18,9 +18,9 @@ git submodule update --init --recursive
 python3 fork/apply_media_patch.py
 ```
 
-Le patch média est inclus dans chaque tag stable publié ; il n’y a aucune dépendance à un commit privé de sous-module. Sur `main` (sans `fork/build.json`), le script local vérifie `MediaServiceCore` par rapport à `media_base_commit` dans `fork/config.json`, refuse un commit inconnu et applique `fork/mediaservice.patch` de manière idempotente. Sur le checkout d’un tag stable publié, il lit `fork/build.json` (`channel`, `media_commit` et `patch_sha256`), vérifie que l’empreinte des fichiers `fork/` et le sous-module `MediaServiceCore` épinglé correspondent aux métadonnées du build (y compris sur d’anciens tags stables qui conservent leurs métadonnées d’origine), puis applique `fork/mediaservice.patch` de manière idempotente — y compris lorsque le commit média officiel du tag a avancé au-delà de la base de développement de `main` dans `fork/config.json` (par exemple `v32.99-stable-slider` tant que `main` reste sur la base `32.97`). Un sous-module non initialisé, des métadonnées non stables, un commit épinglé divergent ou des métadonnées incompatibles sont refusés avant toute modification de fichier.
+Chaque tag stable inclut le correctif média et les références publiques des sous-modules. Sur `main`, `fork/apply_media_patch.py` vérifie le commit de `MediaServiceCore` indiqué dans `fork/config.json`. Sur un tag publié, il vérifie le canal stable, le commit média et l’empreinte des fichiers à partir de `fork/build.json`. Le script peut être relancé sans appliquer deux fois le correctif.
 
-Les tags stables immuables déjà publiés avant cette mise à jour du script (comme les anciens tags stables jusqu’à `v32.99-stable-slider` lorsque leur commit média diffère de `fork/config.json`) embarquent encore l’ancienne version du script ; pour recompiler localement l’un de ces anciens tags stables, appliquer directement son `fork/mediaservice.patch` dans `MediaServiceCore` après vérification de `fork/build.json`, ou utiliser le script `fork/apply_media_patch.py` mis à jour depuis `main`. Sur `main`, `fork/mediaservice.patch` conserve la préparation isolée du suivant et l’API officielle de sélection des clients sur la base de développement actuelle (`32.97`).
+La base de développement est SmartTube `33.07s`. La préparation du prochain Short réutilise le dernier client de lecture qui a fonctionné, dans un contexte séparé. Les tentatives de dépannage de la vidéo en cours restent propres à cette vidéo. Pour reconstruire un tag jusqu’à `v32.99-stable-slider` dont le script refuse son propre sous-module, vérifiez `fork/build.json` et appliquez le correctif média fourni par ce tag.
 
 ## Développer
 
@@ -34,6 +34,7 @@ bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstabl
   --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest' \
   --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest' \
   --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest' \
+  --tests '*MainFrontHandlerSchedulerTest' --tests '*PlayerUIControllerTest' --tests '*VideoGroupTest' \
   :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest' \
   :exoplayer-library-sabr:testStstableDebugUnitTest
 ```
@@ -47,13 +48,13 @@ Les comportements couverts incluent : migration des préférences, préférences
 ## Reproduire une release depuis le dépôt principal
 
 ```sh
-python3 .github/scripts/release.py prepare --channel stable --tag 32.99s --folder /chemin/neuf/build-stable
+python3 .github/scripts/release.py prepare --channel stable --tag 33.07s --folder /chemin/neuf/build-stable
 python3 .github/scripts/release.py build --channel stable --folder /chemin/neuf/build-stable
 ```
 
 Les scripts en ligne de commande (`release.py`, `install_slider.py`, `configure_shorts.py`) acceptent `--channel stable` par compatibilité et refusent toute autre valeur de canal. La préparation exige la configuration locale de signature ignorée par Git, ou les variables `SIGNING_KEY` (base64), `KEY_STORE_PASSWORD`, `ALIAS`, `KEY_PASSWORD`. La clé doit correspondre à l'empreinte publique configurée. Les APK sont contrôlés après construction : package, version interne, signature, bibliothèques natives et adresses de mise à jour compilées.
 
-Une version officielle de code `N` et une révision `R` du fork produisent `N * 100 + R`, avec `1 ≤ R < 100` et `2449 < versionCode < 2_100_000_000`. Par exemple, la version officielle `32.99` (`2489`) et la révision `7` donnent `248907`, même si la base de comparaison sur `main` dans `fork/config.json` reste sur une version antérieure (`32.97` / `2487`) tant que les patchs relus s'appliquent proprement et passent la validation. Le tag public standard est `v32.99-stable-slider`. La révision reste dans les métadonnées internes de l’APK pour les mises à jour ; elle n’apparaît pas dans le tag standard, les noms de téléchargement ni la présentation de la release. Le titre visible reste « SmartTube Shorts Slider 32.99 — stable ». Ne jamais remplacer les binaires d'un tag déjà publié. Pour publier un correctif (hotfix) sur une version officielle déjà publiée, incrémenter explicitement `revision` dans `fork/config.json` : `release.py` garde le titre visible inchangé et publie sous le tag technique `v<version>-stable-slider.<R>` (par exemple `v32.99-stable-slider.8`) dès lors que le tag de base est déjà publié. Pour cibler uniquement la prochaine version officielle, `revision` peut rester inchangée.
+Le code de version Android suit la formule `N * 100 + R`, avec `1 ≤ R < 100` et `2449 < versionCode < 2_100_000_000`. Pour SmartTube `33.07` (code `2497`), la révision `7` donne `249707`. Le titre public est « SmartTube Shorts Slider 33.07 — stable » et le tag est `v33.07-stable-slider`. Les fichiers publiés sont immuables. Pour un correctif sur la même base, augmentez `revision` dans `fork/config.json`. La nouvelle publication conserve le titre et utilise un tag distinct tel que `v33.07-stable-slider.8`.
 
 ## Automatisation GitHub
 

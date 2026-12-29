@@ -315,9 +315,11 @@ class Adb:
 
     def devices(self):
         return [parts[:2] for line in self.run('devices').stdout.splitlines()[1:]
-                if len(parts := line.split()) >= 2 and parts[1] in ('device', 'unauthorized', 'offline')]
+                if len(parts := line.split()) >= 2]
 
     def select(self, serial=None, connect=None, noninteractive=False):
+        if serial is not None and connect is not None:
+            raise InstallError('Choisir une seule cible ADB avec --connect ou --device.')
         devices = self.devices()
         if not devices and not serial and not connect and not noninteractive:
             print('Activez le débogage ADB sur la TV (et restez sur votre réseau local).')
@@ -331,31 +333,32 @@ class Adb:
                     raise InstallError('Port ADB invalide (attendu entre 1 et 65535).')
             target = connect if ':' in connect else connect + ':5555'
             connection = self.run('connect', target, check=False)
-            serial = serial or target
+            serial = target
             devices = self.devices()
             if connection.returncode and not any(device == target for device, _ in devices):
                 raise InstallError('Connexion ADB impossible ; vérifier IP, port et débogage sur la TV, puis relancer.')
-        if any(state == 'unauthorized' and (not serial or device == serial) for device, state in devices):
+        # Pin the intended serial before waiting for authorization. Another device
+        # may be online while the TV is unavailable or may appear during approval.
+        if serial is None:
+            if not devices or (len(devices) > 1 and noninteractive):
+                raise InstallError('Sélectionner une TV avec --connect IP ou un appareil déjà connecté avec --device IDENTIFIANT.')
+            if len(devices) == 1:
+                serial = devices[0][0]
+            else:
+                for index, (device, state) in enumerate(devices, 1):
+                    print(f'  {index}. {device} ({state})')
+                number = input('Plusieurs appareils : numéro de la TV à utiliser : ').strip()
+                if not number.isdecimal() or not 1 <= int(number) <= len(devices):
+                    raise InstallError('Sélection invalide ; aucun appareil modifié.')
+                serial = devices[int(number) - 1][0]
+        if any(device == serial and state == 'unauthorized' for device, state in devices):
             if noninteractive:
                 raise InstallError('Accepter la demande de débogage ADB sur la TV, puis relancer.')
             input('Acceptez « Autoriser le débogage USB » sur la TV, puis appuyez sur Entrée ici : ')
             devices = self.devices()
-        available = [device for device, state in devices if state == 'device']
-        if serial:
-            if serial not in available:
-                raise InstallError('Cet appareil est absent, hors ligne ou non autorisé ; vérifier IP et débogage ADB.')
-            self.serial = serial
-        elif len(available) == 1:
-            self.serial = available[0]
-        elif available and not noninteractive:
-            for index, device in enumerate(available, 1):
-                print(f'  {index}. {device}')
-            number = input('Plusieurs appareils : numéro de la TV à utiliser : ').strip()
-            if not number.isdigit() or not 1 <= int(number) <= len(available):
-                raise InstallError('Sélection invalide ; aucun appareil modifié.')
-            self.serial = available[int(number) - 1]
-        else:
-            raise InstallError('Sélectionner une TV avec --connect IP ou un appareil déjà connecté avec --device IDENTIFIANT.')
+        if not any(device == serial and state == 'device' for device, state in devices):
+            raise InstallError('Cet appareil est absent, hors ligne ou non autorisé ; vérifier IP et débogage ADB.')
+        self.serial = serial
 
     def prop(self, name):
         return self.run('shell', 'getprop', name).stdout.strip()
@@ -429,14 +432,17 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--channel', default=CHANNEL, metavar='stable',
                         help='Canal stable uniquement (conservé pour compatibilité)')
-    parser.add_argument('--connect', metavar='IP[:PORT]', help='Connexion ADB réseau (port 5555 par défaut)')
-    parser.add_argument('--device', help='Identifiant ADB d’un appareil déjà connecté')
+    target = parser.add_mutually_exclusive_group()
+    target.add_argument('--connect', metavar='IP[:PORT]', help='Connexion ADB réseau (port 5555 par défaut)')
+    target.add_argument('--device', help='Identifiant ADB d’un appareil déjà connecté')
     parser.add_argument('--yes', action='store_true', help='Confirmer sans question ; exige un appareil non ambigu')
     parser.add_argument('--dry-run', action='store_true', help='Lire la TV et la release, sans télécharger ni installer l’APK')
     parser.add_argument('--download-only', action='store_true', help='Télécharger et vérifier l’APK, sans ADB')
     parser.add_argument('--arch', choices=(*ARCHES, 'universal'), help='Architecture pour --download-only (universal par défaut)')
     parser.add_argument('--output', type=Path, help='Nouveau fichier APK pour --download-only')
     args = parser.parse_args(argv)
+    if args.device == '' or args.connect == '':
+        parser.error('Préciser une adresse avec --connect ou un identifiant avec --device.')
     if args.channel != CHANNEL:
         parser.error(f'Canal « {args.channel} » non pris en charge : seul le canal stable (--channel stable) est disponible.')
     if (args.arch or args.output) and not args.download_only:

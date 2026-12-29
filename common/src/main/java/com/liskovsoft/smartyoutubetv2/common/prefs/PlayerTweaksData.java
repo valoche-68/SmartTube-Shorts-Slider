@@ -587,7 +587,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
     public void setQuickSkipShortsEnabled(boolean enable) {
         resetSkipShortsSettings();
         mIsQuickSkipShortsEnabled = enable;
-        persistData();
+        persistShortsNow();
     }
 
     public boolean isQuickSkipShortsAltEnabled() {
@@ -597,7 +597,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
     public void setQuickSkipShortsAltEnabled(boolean enable) {
         resetSkipShortsSettings();
         mIsQuickSkipShortsAltEnabled = enable;
-        persistData();
+        persistShortsNow();
     }
 
     public boolean isShortsButtonVisible() {
@@ -755,7 +755,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
         mIsProfileLevelCheckSkipped = Helpers.parseBoolean(split, 3, false);
         mIsSWDecoderForced = Helpers.parseBoolean(split, 4, false);
         // TextureView could fix ExoPlayer crashes on older Android
-        mIsTextureViewEnabled = Helpers.parseBoolean(split, 5, VERSION.SDK_INT <= 19);
+        mIsTextureViewEnabled = Helpers.parseBoolean(split, 5, false);
         // Need to be enabled (?) on older version of ExoPlayer (e.g. 2.10.6).
         // It's because there's no tweaks for modern devices.
         mIsSetOutputSurfaceWorkaroundEnabled = Helpers.parseBoolean(split, 7, true);

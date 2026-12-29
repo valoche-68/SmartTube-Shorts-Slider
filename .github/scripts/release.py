@@ -171,7 +171,8 @@ def patch_digest():
 
 def latest(channel=STABLE_CHANNEL):
     channel = validate_channel(channel)
-    # Ignore informational releases, moving aliases, drafts, prereleases and non-stable tags.
+    # An older stable can be republished out of order. Compare the numeric tag components.
+    candidates = []
     for page in range(1, 6):
         releases = api(f'repos/{UPSTREAM}/releases?per_page=100&page={page}')
         for release in releases:
@@ -179,9 +180,11 @@ def latest(channel=STABLE_CHANNEL):
                 continue
             tag_name = release.get('tag_name')
             if isinstance(tag_name, str) and STABLE_UPSTREAM_TAG_RE.fullmatch(tag_name):
-                return tag_name
+                candidates.append(tag_name)
         if len(releases) < 100: break
-    raise RuntimeError('No official release found for ' + channel)
+    if not candidates:
+        raise RuntimeError('No official release found for ' + channel)
+    return max(candidates, key=lambda tag: tuple(map(int, tag[:-1].split('.'))))
 
 
 def property_value(value):
@@ -483,6 +486,7 @@ def build(folder, provenance):
         ':common:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsPreferencesTest', '--tests', '*NextVideoPreloaderTest',
         '--tests', '*PlaybackNonceIsolationTest', '--tests', '*VideoShortsClassificationTest', '--tests', '*ShortsNavigationTest', '--tests', '*SuggestionsControllerTest',
         '--tests', '*PreparationStrategyTest', '--tests', '*ShortsPreparationLifecycleTest',
+        '--tests', '*MainFrontHandlerSchedulerTest', '--tests', '*PlayerUIControllerTest', '--tests', '*VideoGroupTest',
         ':youtubeapi:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsIdentityTest',
         ':exoplayer-library-sabr:test' + flavor + 'DebugUnitTest',
         ':smarttubetv:assemble' + flavor + 'Release', '--console=plain', cwd=folder)

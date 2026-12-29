@@ -135,6 +135,21 @@ public class ShortsNavigationTest {
         assertNull(controller.getNext());
     }
 
+    @Test public void recommendationContainingCurrentFindsOnlyUnseenShortsAfterIt() {
+        VideoGroup source = group(current);
+        Video played = video("played", true);
+        Playlist.instance().clear();
+        Playlist.instance().addAll(Arrays.asList(played, current));
+        Playlist.instance().setCurrent(current);
+        Video next = video("next", true);
+        rows.add(group(video("earlier", true), Video.from(current), played, video("long", false), next));
+        assertSame(source, current.getGroup());
+        assertSame(next, controller.getNext());
+        controller.requestNextShort(true, results::add);
+        assertEquals(Arrays.asList(next), results);
+        assertEquals(0, requests.get());
+    }
+
     @Test public void sourceRowWrapperDoesNotRestartEarlierUnplayedShortsAtTheEnd() {
         Video earlier = video("earlier", true);
         VideoGroup source = group(earlier, current);

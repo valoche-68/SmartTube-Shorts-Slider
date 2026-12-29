@@ -380,6 +380,15 @@ class ReleaseChecksTest(unittest.TestCase):
                 with self.subTest(channel=channel), self.assertRaises(RuntimeError):
                     release.latest(channel)
 
+    def test_latest_compares_stable_numbers_across_pages_even_after_an_older_republish(self):
+        def stable(tag):
+            return dict(draft=False, prerelease=False, tag_name=tag)
+
+        first = [stable("32.99s")] + [stable("33.9s")] * 99
+        second = [stable("33.10s"), stable("33.07s")]
+        with patch.object(release, "api", side_effect=[first, second]):
+            self.assertEqual(release.latest(), "33.10s")
+
     def test_properties_preserve_special_characters_without_shell_interpolation(self):
         self.assertEqual(release.property_value(' space=one\\two\n'), '\\ space\\=one\\\\two\\n')
 

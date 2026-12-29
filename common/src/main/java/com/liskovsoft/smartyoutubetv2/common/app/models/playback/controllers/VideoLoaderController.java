@@ -4,8 +4,6 @@ import android.os.Build.VERSION;
 import android.os.SystemClock;
 import com.liskovsoft.youtubeapi.service.PreparedShort;
 
-import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
-import com.liskovsoft.mediaserviceinterfaces.ServiceManager;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
 import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
@@ -26,8 +24,8 @@ import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
 import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 import com.liskovsoft.smartyoutubetv2.common.misc.NextVideoPreloader;
 import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
+import com.liskovsoft.smartyoutubetv2.common.utils.MainFrontHandlerScheduler;
 import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
-import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
 
 import io.reactivex.Observable;
 import io.reactivex.disposables.Disposable;
@@ -332,7 +330,7 @@ public class VideoLoaderController extends BasePlayerController {
             format = normal;
         }
         // Keep the actual subscription: it becomes disposed at completion, which autoplay checks.
-        mFormatInfoAction = format.observeOn(AndroidSchedulers.mainThread()).subscribe(info -> {
+        mFormatInfoAction = format.observeOn(MainFrontHandlerScheduler.instance()).subscribe(info -> {
                                if (generation == mFormatInfoGeneration && getPlayer() != null) processFormatInfo(info);
                            },
                            error -> {
@@ -343,9 +341,9 @@ public class VideoLoaderController extends BasePlayerController {
     }
 
     protected Observable<MediaItemFormatInfo> loadRegularFormatInfo(String videoId) {
-        ServiceManager service = YouTubeServiceManager.instance();
-        service.allowRestrictedVideos(!getGeneralData().isChildModeEnabled());
-        return service.getMediaItemService().getFormatInfoObserve(videoId);
+        // Keep 33.07's dedicated foreground fetch. Deliver both lookup paths through
+        // the same scheduler once the player has finished dispatching onNewVideo.
+        return MediaServiceManager.getFormatInfoObserveNow(videoId, null);
     }
 
     private void processFormatInfo(MediaItemFormatInfo formatInfo) {
@@ -414,6 +412,14 @@ public class VideoLoaderController extends BasePlayerController {
         }
 
         player.showBackground(bgImageUrl); // remove bg (if video playing) or set another bg
+
+        callListener(formatInfo);
+    }
+
+    private void callListener(MediaItemFormatInfo formatInfo) {
+        if (formatInfo != null) {
+            getMainController().onFormatInfo(formatInfo);
+        }
     }
 
     private void reloadVideo(int delayMs) {

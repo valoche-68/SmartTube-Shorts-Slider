@@ -76,10 +76,10 @@ index 69793aa8d..1566eee22 100644
  
      @Override
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java
-index 58eaf7c91..8d0a99d3b 100644
+index 63b813326..f3713835d 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/data/Video.java
-@@ -155,7 +155,7 @@ public final class Video {
+@@ -162,7 +162,7 @@ public final class Video {
          video.reloadPageKey = item.getReloadPageKey();
          video.isLive = item.isLive();
          video.isUpcoming = item.isUpcoming();
@@ -88,7 +88,7 @@ index 58eaf7c91..8d0a99d3b 100644
          video.isMovie = item.isMovie();
          video.clickTrackingParams = item.getClickTrackingParams();
          video.durationMs = item.getDurationMs();
-@@ -188,6 +188,7 @@ public final class Video {
+@@ -195,6 +195,7 @@ public final class Video {
          video.reloadPageKey = item.getReloadPageKey();
          video.isLive = item.isLive;
          video.isUpcoming = item.isUpcoming;
@@ -96,7 +96,7 @@ index 58eaf7c91..8d0a99d3b 100644
          video.clickTrackingParams = item.clickTrackingParams;
          video.mediaItem = item.mediaItem;
          video.group = item.group;
-@@ -329,6 +330,10 @@ public final class Video {
+@@ -336,6 +337,10 @@ public final class Video {
      }
  
      public void setGroup(VideoGroup group) {
@@ -107,7 +107,7 @@ index 58eaf7c91..8d0a99d3b 100644
          this.group = new WeakReference<>(group);
      }
  
-@@ -442,7 +447,7 @@ public final class Video {
+@@ -466,7 +471,7 @@ public final class Video {
              split = Helpers.appendArray(split, new String[]{null});
          }
  
@@ -116,7 +116,7 @@ index 58eaf7c91..8d0a99d3b 100644
              return null;
          }
  
-@@ -471,6 +476,7 @@ public final class Video {
+@@ -495,6 +500,7 @@ public final class Video {
          result.isLive = Helpers.parseBoolean(split[20]);
          result.channelGroupId = Helpers.parseStr(split[21]);
          result.searchQuery = Helpers.parseStr(split[22]);
@@ -124,7 +124,7 @@ index 58eaf7c91..8d0a99d3b 100644
  
          // Reset old type (int)
          if (Helpers.equals(result.channelGroupId, "-1")) {
-@@ -485,7 +491,7 @@ public final class Video {
+@@ -509,7 +515,7 @@ public final class Video {
      public String toString() {
          return Helpers.mergeObj(id, category, title, videoId, null, playlistId, channelId, bgImageUrl, cardImageUrl,
                  null, playlistParams, sectionId, getReloadPageKey(), itemType, secondTitle, previewUrl, percentWatched,
@@ -133,7 +133,7 @@ index 58eaf7c91..8d0a99d3b 100644
      }
  
      public boolean hasVideo() {
-@@ -676,8 +682,17 @@ public final class Video {
+@@ -700,8 +706,17 @@ public final class Video {
          return belongsToGroup(MediaGroup.TYPE_SHORTS);
      }
  
@@ -152,7 +152,7 @@ index 58eaf7c91..8d0a99d3b 100644
      }
  
      public boolean belongsToSearch() {
-@@ -791,6 +806,7 @@ public final class Video {
+@@ -816,6 +831,7 @@ public final class Video {
          isLive = formatInfo.isLive();
          if (isLive) {
              isUpcoming = false;
@@ -160,7 +160,7 @@ index 58eaf7c91..8d0a99d3b 100644
          }
  
          if (description == null) {
-@@ -841,6 +857,7 @@ public final class Video {
+@@ -866,6 +882,7 @@ public final class Video {
          video.bgImageUrl = bgImageUrl;
          video.isLive = isLive;
          video.isUpcoming = isUpcoming;
@@ -169,7 +169,7 @@ index 58eaf7c91..8d0a99d3b 100644
          video.shuffleMediaItem = shuffleMediaItem;
          video.durationMs = durationMs;
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java
-index 0058f0c7b..4fda14a97 100644
+index 0bb486ced..40a8fca7d 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/PlayerUIController.java
 @@ -121,6 +121,10 @@ public class PlayerUIController extends BasePlayerController {
@@ -229,7 +229,7 @@ index 0058f0c7b..4fda14a97 100644
              onRotate();
          } else if (buttonId == R.id.action_flip) {
              onFlip();
-@@ -789,12 +810,21 @@ public class PlayerUIController extends BasePlayerController {
+@@ -790,12 +811,21 @@ public class PlayerUIController extends BasePlayerController {
      }
  
      private boolean handleLeftRightSkip(int keyCode) {
@@ -254,7 +254,7 @@ index 0058f0c7b..4fda14a97 100644
          if (keyCode == KeyEvent.KEYCODE_DPAD_RIGHT) {
              getMainController().onNextClicked();
              return true; // hide ui
-@@ -809,12 +839,21 @@ public class PlayerUIController extends BasePlayerController {
+@@ -810,12 +840,21 @@ public class PlayerUIController extends BasePlayerController {
      }
  
      private boolean handleUpDownSkip(int keyCode) {
@@ -279,7 +279,7 @@ index 0058f0c7b..4fda14a97 100644
          if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) {
              getMainController().onNextClicked();
              return true; // hide ui
-@@ -830,7 +869,8 @@ public class PlayerUIController extends BasePlayerController {
+@@ -831,7 +870,8 @@ public class PlayerUIController extends BasePlayerController {
  
      private boolean handleUpSkip(int keyCode) {
          if (getPlayer() == null || getPlayer().isOverlayShown() || getVideo() == null
@@ -290,7 +290,7 @@ index 0058f0c7b..4fda14a97 100644
          }
  
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java
-index b40f477cf..cd6bb3a9d 100644
+index c06dfaf6a..1aa7f5808 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/SuggestionsController.java
 @@ -33,6 +33,7 @@ import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
@@ -422,7 +422,7 @@ index b40f477cf..cd6bb3a9d 100644
          Video result = null;
          Video next = Playlist.instance().getNext();
  
-@@ -308,11 +362,221 @@ public class SuggestionsController extends BasePlayerController {
+@@ -308,11 +362,223 @@ public class SuggestionsController extends BasePlayerController {
          return result;
      }
  
@@ -460,11 +460,13 @@ index b40f477cf..cd6bb3a9d 100644
 +            if (group == null) {
 +                break;
 +            }
-+            // The playback view returns fresh wrappers, including a wrapper of the source row.
-+            if (group == source || group.isEmpty() || (source != null && group.contains(current)) || group.isChapters()) {
++            if (group == source || group.isEmpty() || group.isChapters()) {
 +                continue;
 +            }
-+            for (Video candidate : group.getVideos()) {
++            // A wrapped source row must not rewind, but another row can extend it past the current Short.
++            int first = source != null ? group.indexOf(current) + 1 : 0;
++            for (int position = first; position < group.getSize(); position++) {
++                Video candidate = group.get(position);
 +                if (isUnseenPlayableShort(candidate, current)) {
 +                    return candidate;
 +                }
@@ -644,7 +646,7 @@ index b40f477cf..cd6bb3a9d 100644
          Video result = getPreviousFromGroup(getVideo());
  
          if (result == null) {
-@@ -327,6 +591,38 @@ public class SuggestionsController extends BasePlayerController {
+@@ -327,6 +593,38 @@ public class SuggestionsController extends BasePlayerController {
          return result;
      }
  
@@ -684,28 +686,32 @@ index b40f477cf..cd6bb3a9d 100644
          Video result = null;
  
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
-index fb1575c44..5c0d91e13 100644
+index c486c0fdb..0b277ac50 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/models/playback/controllers/VideoLoaderController.java
-@@ -1,6 +1,8 @@
+@@ -1,9 +1,9 @@
  package com.liskovsoft.smartyoutubetv2.common.app.models.playback.controllers;
  
  import android.os.Build.VERSION;
 +import android.os.SystemClock;
 +import com.liskovsoft.youtubeapi.service.PreparedShort;
  
- import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
- import com.liskovsoft.mediaserviceinterfaces.ServiceManager;
-@@ -22,20 +24,30 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
+-import com.liskovsoft.mediaserviceinterfaces.MediaItemService;
+-import com.liskovsoft.mediaserviceinterfaces.ServiceManager;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaFormat;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemFormatInfo;
+ import com.liskovsoft.mediaserviceinterfaces.data.MediaItemMetadata;
+@@ -22,22 +22,30 @@ import com.liskovsoft.smartyoutubetv2.common.app.presenters.AppDialogPresenter;
  import com.liskovsoft.smartyoutubetv2.common.app.presenters.dialogs.VideoActionPresenter;
  import com.liskovsoft.smartyoutubetv2.common.app.views.PlaybackView;
  import com.liskovsoft.smartyoutubetv2.common.misc.MediaServiceManager;
 +import com.liskovsoft.smartyoutubetv2.common.misc.NextVideoPreloader;
  import com.liskovsoft.smartyoutubetv2.common.prefs.PlayerData;
+ import com.liskovsoft.smartyoutubetv2.common.utils.MainFrontHandlerScheduler;
  import com.liskovsoft.smartyoutubetv2.common.utils.Utils;
- import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
+-import com.liskovsoft.youtubeapi.service.YouTubeServiceManager;
  
-+import io.reactivex.Observable;
+ import io.reactivex.Observable;
  import io.reactivex.disposables.Disposable;
 +import io.reactivex.android.schedulers.AndroidSchedulers;
  
@@ -727,7 +733,7 @@ index fb1575c44..5c0d91e13 100644
      private final Runnable mReloadVideo = () -> {
          getMainController().onNewVideo(getVideo());
      };
-@@ -106,6 +118,7 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -108,6 +116,7 @@ public class VideoLoaderController extends BasePlayerController {
  
      @Override
      public void onEngineReleased() {
@@ -735,7 +741,7 @@ index fb1575c44..5c0d91e13 100644
          disposeActions();
      }
  
-@@ -116,8 +129,22 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -118,8 +127,22 @@ public class VideoLoaderController extends BasePlayerController {
          }
          
          getPlayer().setButtonState(R.id.action_repeat, video.finishOnEnded ? PlayerConstants.PLAYBACK_MODE_CLOSE : getPlayerData().getPlaybackMode());
@@ -760,7 +766,7 @@ index fb1575c44..5c0d91e13 100644
      }
  
      @Override
-@@ -151,11 +178,33 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -153,11 +176,33 @@ public class VideoLoaderController extends BasePlayerController {
      }
  
      public void loadNext() {
@@ -794,7 +800,7 @@ index fb1575c44..5c0d91e13 100644
  
          if (next != null) {
              openVideoInt(next);
-@@ -203,6 +252,8 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -205,6 +250,8 @@ public class VideoLoaderController extends BasePlayerController {
       */
      private void loadVideo(Video item) {
          if (getPlayer() != null && item != null) {
@@ -803,7 +809,7 @@ index fb1575c44..5c0d91e13 100644
              mPlaylist.setCurrent(item);
              getPlayer().setVideo(item);
              getPlayer().resetPlayerState();
-@@ -253,19 +304,50 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -255,16 +302,50 @@ public class VideoLoaderController extends BasePlayerController {
          // Fix no progress on next video (the engine may still buffering a bit)
          //getPlayer().showProgressBar(true);
          Utils.post(mShowProgressBar);
@@ -814,10 +820,7 @@ index fb1575c44..5c0d91e13 100644
 +        }
          disposeActions();
 -
--        ServiceManager service = YouTubeServiceManager.instance();
--        service.allowRestrictedVideos(!getGeneralData().isChildModeEnabled());
--        MediaItemService mediaItemManager = service.getMediaItemService();
--        mFormatInfoAction = mediaItemManager.getFormatInfoObserve(video.videoId)
+-        mFormatInfoAction = takeFormatInfoObserve(video)
 -                .subscribe(this::processFormatInfo,
 +        final long generation = mFormatInfoGeneration;
 +        // PlaybackPresenter assigns its current video only after dispatching onNewVideo.
@@ -841,7 +844,7 @@ index fb1575c44..5c0d91e13 100644
 +            format = normal;
 +        }
 +        // Keep the actual subscription: it becomes disposed at completion, which autoplay checks.
-+        mFormatInfoAction = format.observeOn(AndroidSchedulers.mainThread()).subscribe(info -> {
++        mFormatInfoAction = format.observeOn(MainFrontHandlerScheduler.instance()).subscribe(info -> {
 +                               if (generation == mFormatInfoGeneration && getPlayer() != null) processFormatInfo(info);
 +                           },
                             error -> {
@@ -852,15 +855,15 @@ index fb1575c44..5c0d91e13 100644
      }
  
 +    protected Observable<MediaItemFormatInfo> loadRegularFormatInfo(String videoId) {
-+        ServiceManager service = YouTubeServiceManager.instance();
-+        service.allowRestrictedVideos(!getGeneralData().isChildModeEnabled());
-+        return service.getMediaItemService().getFormatInfoObserve(videoId);
++        // Keep 33.07's dedicated foreground fetch. Deliver both lookup paths through
++        // the same scheduler once the player has finished dispatching onNewVideo.
++        return MediaServiceManager.getFormatInfoObserveNow(videoId, null);
 +    }
 +
      private void processFormatInfo(MediaItemFormatInfo formatInfo) {
          PlaybackView player = getPlayer();
  
-@@ -273,6 +355,9 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -272,6 +353,9 @@ public class VideoLoaderController extends BasePlayerController {
              return;
          }
  
@@ -870,7 +873,7 @@ index fb1575c44..5c0d91e13 100644
          String bgImageUrl = null;
  
          getVideo().sync(formatInfo);
-@@ -382,6 +467,7 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -389,6 +473,7 @@ public class VideoLoaderController extends BasePlayerController {
      }
  
      private void disposeActions() {
@@ -878,7 +881,7 @@ index fb1575c44..5c0d91e13 100644
          MediaServiceManager.instance().disposeActions();
          RxHelper.disposeActions(mFormatInfoAction);
          Utils.removeCallbacks(mReloadVideo, mLoadNext, mRestartEngine, mMetadataSync);
-@@ -421,7 +507,7 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -428,7 +513,7 @@ public class VideoLoaderController extends BasePlayerController {
                  }
              case PlayerConstants.PLAYBACK_MODE_ALL:
              case PlayerConstants.PLAYBACK_MODE_SHUFFLE:
@@ -887,7 +890,7 @@ index fb1575c44..5c0d91e13 100644
                  break;
              case PlayerConstants.PLAYBACK_MODE_ONE:
                  if (VERSION.SDK_INT <= 19) {
-@@ -468,6 +554,12 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -475,6 +560,12 @@ public class VideoLoaderController extends BasePlayerController {
          }
      }
  
@@ -900,7 +903,7 @@ index fb1575c44..5c0d91e13 100644
      private void stopPlayback() {
          if (getPlayer() == null) {
              return;
-@@ -528,6 +620,7 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -535,6 +626,7 @@ public class VideoLoaderController extends BasePlayerController {
      @Override
      public void onMetadata(MediaItemMetadata metadata) {
          initRandomNext();
@@ -908,7 +911,7 @@ index fb1575c44..5c0d91e13 100644
      }
  
      private void initRandomNext() {
-@@ -584,8 +677,12 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -591,8 +683,12 @@ public class VideoLoaderController extends BasePlayerController {
          Video video = getVideo();
          if (video != null && video.finishOnEnded) {
              playbackMode = PlayerConstants.PLAYBACK_MODE_CLOSE;
@@ -923,7 +926,7 @@ index fb1575c44..5c0d91e13 100644
          }
          return playbackMode;
      }
-@@ -612,13 +709,31 @@ public class VideoLoaderController extends BasePlayerController {
+@@ -619,28 +715,31 @@ public class VideoLoaderController extends BasePlayerController {
          }
      }
  
@@ -957,13 +960,28 @@ index fb1575c44..5c0d91e13 100644
 +        } else {
 +            mNextVideoPreloader.reset();
          }
+-    }
+-
+-    /**
+-     * The formats fetched while the engine started, once. A reload of the video fetches them again.
+-     */
+-    private Observable<MediaItemFormatInfo> takeFormatInfoObserve(Video video) {
+-        Observable<MediaItemFormatInfo> formats = MediaServiceManager.getFormatInfoObserveNow(video.videoId, null);
+-
+-        // Delivered after the load returns, like a fetch: a prefetch that's done (e.g. its formats were cached) would otherwise reach
+-        // the player inside onEngineInitialized, before the other controllers have had theirs. At the front of the main thread's
+-        // queue: the message going on (the screen's start and resume, the controllers' onEngineInitialized) returns, and they're
+-        // next. At the queue's end the ready formats of an open that starts the player screen waited behind the screen's first
+-        // frames, 8-13 messages and 120-250 ms after the engine was up, on every device (XZ10DNFN 7 opens, HSF08C05 87). A fetch's,
+-        // and a prefetch's still on its way, come straight from the fetch's thread (see fetchFormatInfo), not through the end first.
+-        return formats.observeOn(MainFrontHandlerScheduler.instance());
      }
  }
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java
-index 84f39076e..b3efbe3ed 100644
+index 80de9fb58..c5da4755c 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/app/presenters/settings/PlayerSettingsPresenter.java
-@@ -238,6 +238,9 @@ public class PlayerSettingsPresenter extends BasePresenter<Void> {
+@@ -241,6 +241,9 @@ public class PlayerSettingsPresenter extends BasePresenter<Void> {
              }, mPlayerTweaksData.isPlayerButtonEnabled(pair[1])));
          }
  
@@ -973,7 +991,7 @@ index 84f39076e..b3efbe3ed 100644
          settingsPresenter.appendCheckedCategory(getContext().getString(R.string.player_buttons), options);
      }
  
-@@ -348,6 +351,10 @@ public class PlayerSettingsPresenter extends BasePresenter<Void> {
+@@ -351,6 +354,10 @@ public class PlayerSettingsPresenter extends BasePresenter<Void> {
  
      private void appendMiscCategory(AppDialogPresenter settingsPresenter) {
          List<OptionItem> options = new ArrayList<>();
@@ -1108,7 +1126,7 @@ index 000000000..770ab16c4
 +    }
 +}
 diff --git a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java
-index 6bc2228c4..e3972ec05 100644
+index d3dafee53..0962424e0 100644
 --- a/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java
 +++ b/common/src/main/java/com/liskovsoft/smartyoutubetv2/common/prefs/PlayerTweaksData.java
 @@ -577,7 +577,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
@@ -1120,10 +1138,23 @@ index 6bc2228c4..e3972ec05 100644
      }
  
      public boolean isQuickSkipShortsEnabled() {
-@@ -600,6 +600,35 @@ public class PlayerTweaksData implements ProfileChangeListener {
-         persistData();
+@@ -587,7 +587,7 @@ public class PlayerTweaksData implements ProfileChangeListener {
+     public void setQuickSkipShortsEnabled(boolean enable) {
+         resetSkipShortsSettings();
+         mIsQuickSkipShortsEnabled = enable;
+-        persistData();
++        persistShortsNow();
      }
  
+     public boolean isQuickSkipShortsAltEnabled() {
+@@ -597,7 +597,36 @@ public class PlayerTweaksData implements ProfileChangeListener {
+     public void setQuickSkipShortsAltEnabled(boolean enable) {
+         resetSkipShortsSettings();
+         mIsQuickSkipShortsAltEnabled = enable;
+-        persistData();
++        persistShortsNow();
++    }
++
 +    public boolean isShortsButtonVisible() {
 +        return !"false".equals(mPrefs.getProfileData("shorts_slider_button_visible"));
 +    }
@@ -1151,11 +1182,9 @@ index 6bc2228c4..e3972ec05 100644
 +    private void persistShortsNow() {
 +        Utils.removeCallbacks(mPersistDataInt);
 +        persistDataInt();
-+    }
-+
+     }
+ 
      private void resetSkipShortsSettings() {
-         mIsQuickSkipShortsEnabled = false;
-         mIsQuickSkipShortsAltEnabled = false;
 @@ -768,8 +797,8 @@ public class PlayerTweaksData implements ProfileChangeListener {
          mIsSyncRowButtonIndexEnabled = Helpers.parseBoolean(split, 41, true);
          mIsUnsafeAudioFormatsEnabled = Helpers.parseBoolean(split, 42, true);
@@ -1572,10 +1601,10 @@ index 000000000..e64905865
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
 new file mode 100644
-index 000000000..f37bc5a0a
+index 000000000..75d6fb471
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/PreparationStrategyTest.java
-@@ -0,0 +1,363 @@
+@@ -0,0 +1,398 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService;
@@ -1656,50 +1685,79 @@ index 000000000..f37bc5a0a
 +        } finally { ReloadPlaybackGate.reset("next"); }
 +    }
 +
-+    @Test public void preparationUsesTheCurrentClientOverrideWithoutChangingIt() throws Exception {
++    @Test public void preparationInheritsRecentSuccessButNotTheCurrentVideosRecoveryOverride() throws Exception {
 +        Object active = activeContext();
-+        Object old = contextField(active, "mNextClient");
++        Object oldRecent = contextField(active, "mRecentClient");
++        Object oldNext = contextField(active, "mNextClient");
 +        try {
 +            Object web = clientEntry(AppClient.WEB);
-+            contextField(active, "mNextClient", web);
++            Object recovery = clientEntry(AppClient.TV_DOWNGRADED);
++            contextField(active, "mRecentClient", web);
++            contextField(active, "mNextClient", recovery);
 +            FormatInfoWrapper.LookupContext preparation = FormatInfoWrapper.createForPreparation(
 +                    VideoInfoService.createForPreparation());
 +            assertEquals(AppClient.WEB, preparation.getActualClient());
++            assertNull(contextField(preparation, "mNextClient"));
 +            preparation.switchNextClient(true);
-+            assertNotEquals(AppClient.WEB, preparation.getActualClient());
-+            assertSame(web, contextField(active, "mNextClient"));
++            assertNotNull(contextField(preparation, "mNextClient"));
++            assertSame(web, contextField(active, "mRecentClient"));
++            assertSame(recovery, contextField(active, "mNextClient"));
 +        } finally {
-+            contextField(active, "mNextClient", old);
++            contextField(active, "mRecentClient", oldRecent);
++            contextField(active, "mNextClient", oldNext);
 +        }
 +    }
 +
 +    @Test public void activationKeepsARecoveryChoiceMadeDuringPreparation() throws Exception {
 +        Object active = activeContext();
 +        Object oldClient = contextField(active, "mNextClient");
-+        Object oldActual = contextField(active, "mActualClient");
++        Object oldRecent = contextField(active, "mRecentClient");
 +        Object oldGeneration = contextField(active, "strategyGeneration");
 +        Object oldCache = contextField(active, "mCachedFormatInfo");
 +        try {
 +            Object web = clientEntry(AppClient.WEB);
-+            Object ios = clientEntry(AppClient.IOS);
-+            contextField(active, "mNextClient", ios);
++            contextField(active, "mNextClient", null);
++            contextField(active, "mRecentClient", web);
 +            FormatInfoWrapper.LookupContext preparation = FormatInfoWrapper.createForPreparation(
 +                    VideoInfoService.createForPreparation());
-+            contextField(preparation, "mActualClient", ios);
-+            contextField(active, "mActualClient", web);
++            contextField(preparation, "mRecentClient", clientEntry(AppClient.TV));
 +            FormatInfoWrapper.switchNextClient(true);
-+            AppClient recovery = FormatInfoWrapper.getActualClient();
++            Object recovery = contextField(active, "mNextClient");
++            assertNotNull(recovery);
 +            MediaItemFormatInfo next = format("next", false);
 +            FormatInfoWrapper.activatePreparedFormat(next, preparation);
 +            assertSame(next, contextField(active, "mCachedFormatInfo"));
-+            assertSame(web, contextField(active, "mActualClient"));
-+            assertEquals(recovery, FormatInfoWrapper.getActualClient());
-+            assertNotEquals(AppClient.IOS, recovery);
++            assertSame(web, contextField(active, "mRecentClient"));
++            assertSame(recovery, contextField(active, "mNextClient"));
++            assertEquals(AppClient.WEB, FormatInfoWrapper.getActualClient());
 +        } finally {
 +            contextField(active, "mNextClient", oldClient);
-+            contextField(active, "mActualClient", oldActual);
++            contextField(active, "mRecentClient", oldRecent);
 +            contextField(active, "strategyGeneration", oldGeneration);
 +            contextField(active, "mCachedFormatInfo", oldCache);
++        }
++    }
++
++    @Test public void newVideoDropsRecoveryButReusesTheLastWorkingClient() throws Exception {
++        FakeContext lookup = new FakeContext(format("first", true), format("first", false));
++        lookup.getFormatInfo("first", null);
++        assertEquals(AppClient.WEB, lookup.getActualClient());
++        lookup.switchNextClient(true);
++        assertNotNull(contextField(lookup, "mNextClient"));
++        lookup.calls.clear();
++        lookup.getFormatInfo("second", null);
++        assertEquals(Arrays.asList("auth", "innertube"), lookup.calls);
++        assertNull(contextField(lookup, "mNextClient"));
++    }
++
++    @Test public void liveAndReplaysDoNotReplaceTheWorkingVideoClient() throws Exception {
++        for (String flag : Arrays.asList("isLive", "isLiveContent")) {
++            FakeContext lookup = new FakeContext(format("live", false, flag), null);
++            contextField(lookup, "mRecentClient", clientEntry(AppClient.WEB));
++            contextField(lookup, "mNextClient", clientEntry(AppClient.TV));
++            assertNotNull(lookup.getFormatInfo("live", null));
++            assertEquals(Arrays.asList("auth", "legacy"), lookup.calls);
++            assertEquals(AppClient.WEB, lookup.getActualClient());
 +        }
 +    }
 +
@@ -1848,7 +1906,7 @@ index 000000000..f37bc5a0a
 +        }
 +    }
 +
-+    @Test public void actualClientUpdatesSerializeWithStrategyLock() throws Exception {
++    @Test public void recentClientUpdatesSerializeWithStrategyLock() throws Exception {
 +        CountDownLatch requestDone = new CountDownLatch(1);
 +        MediaItemFormatInfo playable = format("next", false);
 +        FakeContext isolated = new FakeContext(playable, null) {
@@ -1870,17 +1928,18 @@ index 000000000..f37bc5a0a
 +            while (worker.isAlive() && worker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
 +                Thread.yield();
 +            }
-+            assertEquals("mActualClient update must wait for strategyLock", Thread.State.BLOCKED, worker.getState());
-+            assertNull(contextField(isolated, "mActualClient"));
++            assertEquals("mRecentClient update must wait for strategyLock", Thread.State.BLOCKED, worker.getState());
++            assertNull(contextField(isolated, "mRecentClient"));
 +        }
 +        worker.join(5000);
 +        assertFalse(worker.isAlive());
 +        assertNull(failure.get());
-+        kotlin.Pair<?, ?> actual = (kotlin.Pair<?, ?>) contextField(isolated, "mActualClient");
++        kotlin.Pair<?, ?> actual = (kotlin.Pair<?, ?>) contextField(isolated, "mRecentClient");
 +        assertNotNull(actual);
 +        assertEquals(AppClient.TV, actual.getFirst());
 +        isolated.switchNextClient(true);
-+        assertNotEquals(AppClient.TV, isolated.getActualClient());
++        assertEquals(AppClient.TV, isolated.getActualClient());
++        assertEquals(clientEntry(AppClient.TV_DOWNGRADED), contextField(isolated, "mNextClient"));
 +        isolated.resetClient();
 +        assertEquals(AppClient.TV, isolated.getActualClient());
 +    }
@@ -1925,8 +1984,13 @@ index 000000000..f37bc5a0a
 +    }
 +
 +    private static MediaItemFormatInfo format(String id, boolean unplayable) {
++        return format(id, unplayable, null);
++    }
++
++    private static MediaItemFormatInfo format(String id, boolean unplayable, String liveFlag) {
 +        return (MediaItemFormatInfo) Proxy.newProxyInstance(MediaItemFormatInfo.class.getClassLoader(),
 +                new Class<?>[]{MediaItemFormatInfo.class}, (proxy, method, args) -> {
++                    if (method.getName().equals(liveFlag)) return true;
 +                    if (method.getName().equals("getVideoId")) return id;
 +                    if (method.getName().equals("isUnplayable")) return unplayable;
 +                    if (method.getName().equals("isCacheActual")) return !unplayable;
@@ -1941,10 +2005,10 @@ index 000000000..f37bc5a0a
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsNavigationTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsNavigationTest.java
 new file mode 100644
-index 000000000..76eea1e85
+index 000000000..3a1d72612
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsNavigationTest.java
-@@ -0,0 +1,502 @@
+@@ -0,0 +1,517 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import android.content.Context;
@@ -2080,6 +2144,21 @@ index 000000000..76eea1e85
 +        rows.add(group(current, played, video("long", false)));
 +        current.setGroup(null); // These are recommendations, not the source-section order.
 +        assertNull(controller.getNext());
++    }
++
++    @Test public void recommendationContainingCurrentFindsOnlyUnseenShortsAfterIt() {
++        VideoGroup source = group(current);
++        Video played = video("played", true);
++        Playlist.instance().clear();
++        Playlist.instance().addAll(Arrays.asList(played, current));
++        Playlist.instance().setCurrent(current);
++        Video next = video("next", true);
++        rows.add(group(video("earlier", true), Video.from(current), played, video("long", false), next));
++        assertSame(source, current.getGroup());
++        assertSame(next, controller.getNext());
++        controller.requestNextShort(true, results::add);
++        assertEquals(Arrays.asList(next), results);
++        assertEquals(0, requests.get());
 +    }
 +
 +    @Test public void sourceRowWrapperDoesNotRestartEarlierUnplayedShortsAtTheEnd() {
@@ -2449,10 +2528,10 @@ index 000000000..76eea1e85
 +}
 diff --git a/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreferencesTest.java b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreferencesTest.java
 new file mode 100644
-index 000000000..2c20c193b
+index 000000000..6dc2fc04e
 --- /dev/null
 +++ b/common/src/test/java/com/liskovsoft/smartyoutubetv2/common/misc/ShortsPreferencesTest.java
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,165 @@
 +package com.liskovsoft.smartyoutubetv2.common.misc;
 +
 +import android.content.Context;
@@ -2504,6 +2583,24 @@ index 000000000..2c20c193b
 +        assertFalse(tweaks.isShortsButtonVisible());
 +        assertFalse(tweaks.isShortsPreparationEnabled());
 +        assertTrue(tweaks.isShortsAutoScrollEnabled());
++    }
++
++    @Test public void shortcutChangesSurviveImmediateProfileReload() {
++        // Reload before any delayed preference write has a chance to run.
++        tweaks.setQuickSkipShortsEnabled(true);
++        tweaks.onProfileChanged();
++        assertTrue(tweaks.isQuickSkipShortsEnabled());
++        assertFalse(tweaks.isQuickSkipShortsAltEnabled());
++
++        tweaks.setQuickSkipShortsAltEnabled(true);
++        tweaks.onProfileChanged();
++        assertFalse(tweaks.isQuickSkipShortsEnabled());
++        assertTrue(tweaks.isQuickSkipShortsAltEnabled());
++
++        tweaks.setQuickSkipShortsAltEnabled(false);
++        tweaks.onProfileChanged();
++        assertFalse(tweaks.isQuickSkipShortsEnabled());
++        assertFalse(tweaks.isQuickSkipShortsAltEnabled());
 +    }
 +
 +    @Test public void legacyToggleMigratesOnceAndNativeLoopControlsButton() {

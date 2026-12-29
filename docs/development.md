@@ -18,9 +18,9 @@ git submodule update --init --recursive
 python3 fork/apply_media_patch.py
 ```
 
-The media patch is included in every published stable tag; there is no dependency on a private submodule commit. On `main` (without `fork/build.json`), the local script verifies `MediaServiceCore` against `media_base_commit` in `fork/config.json`, rejects unknown commits and applies `fork/mediaservice.patch` idempotently. On a published stable tag checkout, it reads `fork/build.json` (`channel`, `media_commit` and `patch_sha256`), verifies that the fork patch digest and the pinned `MediaServiceCore` submodule match the build metadata (including older stable tags that retain their original metadata), and applies `fork/mediaservice.patch` idempotently—even when the tag’s official media commit has advanced beyond `main`’s development base in `fork/config.json` (for example `v32.99-stable-slider` while `main` stays on `32.97`). Uninitialized submodules, non-stable metadata, mismatched pins or inconsistent metadata are rejected before modifying any file.
+Each stable tag includes the media patch and public submodule references. On `main`, `fork/apply_media_patch.py` checks the `MediaServiceCore` commit against `fork/config.json`. On a published tag, it validates the stable channel, media commit and patch digest against `fork/build.json`. You can run the script again without applying the patch twice.
 
-Already-published immutable stable tags created before this script update (such as earlier stable tags through `v32.99-stable-slider` when their media commit differs from `fork/config.json`) still bundle the earlier script; to build those older stable tags locally, apply the tag’s `fork/mediaservice.patch` inside `MediaServiceCore` after checking `fork/build.json`, or run the updated `fork/apply_media_patch.py` from `main`. On `main`, `fork/mediaservice.patch` retains isolated next-Short preparation and the upstream client-selection API on the current development base (`32.97`).
+The development base is SmartTube `33.07s`. Next-Short preparation starts with the last successful playback client in a separate context. Recovery attempts stay local to the current video. If a tag up to `v32.99-stable-slider` rejects its own submodule, verify `fork/build.json` and apply the media patch bundled with that tag.
 
 ## Development
 
@@ -34,6 +34,7 @@ bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstabl
   --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest' \
   --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest' \
   --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest' \
+  --tests '*MainFrontHandlerSchedulerTest' --tests '*PlayerUIControllerTest' --tests '*VideoGroupTest' \
   :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest' \
   :exoplayer-library-sabr:testStstableDebugUnitTest
 ```
@@ -47,13 +48,13 @@ Covered behavior includes preference migration, consistent native preferences, i
 ## Reproduce a release from the main repository
 
 ```sh
-python3 .github/scripts/release.py prepare --channel stable --tag 32.99s --folder /new/path/build-stable
+python3 .github/scripts/release.py prepare --channel stable --tag 33.07s --folder /new/path/build-stable
 python3 .github/scripts/release.py build --channel stable --folder /new/path/build-stable
 ```
 
 CLI scripts (`release.py`, `install_slider.py`, `configure_shorts.py`) accept `--channel stable` for compatibility and reject other channel values. Preparation requires either the local signing configuration ignored by Git, or the `SIGNING_KEY` (base64), `KEY_STORE_PASSWORD`, `ALIAS` and `KEY_PASSWORD` environment variables. The key must match the configured public fingerprint. After building, APK checks cover the package, internal version, signature, native libraries and compiled update URLs.
 
-An official version code `N` and fork revision `R` produce `N * 100 + R`, with `1 ≤ R < 100` and `2449 < versionCode < 2_100_000_000`. For example, official `32.99` (`2489`) and revision `7` produce `248907`, while `main`’s comparison base in `fork/config.json` may remain on an earlier base (`32.97` / `2487`) as long as the reviewed patches apply cleanly and pass validation. The standard public tag is `v32.99-stable-slider`. The revision remains in internal APK metadata for updates; it does not appear in the standard tag, download filenames or release presentation. The visible title remains “SmartTube Shorts Slider 32.99 — stable”. Never replace binaries for an already published tag. To publish a hotfix on an already published official version, explicitly increment `revision` in `fork/config.json`: `release.py` keeps the visible title unchanged and publishes under the technical tag `v<version>-stable-slider.<R>` (for example `v32.99-stable-slider.8`) once the base tag is already published. To target only the next official version, `revision` may be kept unchanged.
+Android version codes follow `N * 100 + R`, with `1 ≤ R < 100` and `2449 < versionCode < 2_100_000_000`. For SmartTube `33.07` (code `2497`), revision `7` gives `249707`. The public title is “SmartTube Shorts Slider 33.07 — stable” and the tag is `v33.07-stable-slider`. Published files are immutable. For a hotfix on the same base, increase `revision` in `fork/config.json`. The new release keeps its title and uses a separate tag such as `v33.07-stable-slider.8`.
 
 ## GitHub automation
 

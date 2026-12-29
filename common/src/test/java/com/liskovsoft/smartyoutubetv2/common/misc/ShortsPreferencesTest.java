@@ -51,6 +51,24 @@ public class ShortsPreferencesTest {
         assertTrue(tweaks.isShortsAutoScrollEnabled());
     }
 
+    @Test public void shortcutChangesSurviveImmediateProfileReload() {
+        // Reload before any delayed preference write has a chance to run.
+        tweaks.setQuickSkipShortsEnabled(true);
+        tweaks.onProfileChanged();
+        assertTrue(tweaks.isQuickSkipShortsEnabled());
+        assertFalse(tweaks.isQuickSkipShortsAltEnabled());
+
+        tweaks.setQuickSkipShortsAltEnabled(true);
+        tweaks.onProfileChanged();
+        assertFalse(tweaks.isQuickSkipShortsEnabled());
+        assertTrue(tweaks.isQuickSkipShortsAltEnabled());
+
+        tweaks.setQuickSkipShortsAltEnabled(false);
+        tweaks.onProfileChanged();
+        assertFalse(tweaks.isQuickSkipShortsEnabled());
+        assertFalse(tweaks.isQuickSkipShortsAltEnabled());
+    }
+
     @Test public void legacyToggleMigratesOnceAndNativeLoopControlsButton() {
         String[] data = new String[62];
         Arrays.fill(data, "null");

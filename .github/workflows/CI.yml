@@ -53,6 +53,8 @@ jobs:
       - name: Install Android build tools
         run: >-
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;30.0.3' 'platforms;android-34' 'ndk;21.0.6113669'
+      - name: Check that the release patch matches Android sources
+        run: git apply --reverse --check fork/shorts.patch
       - name: Apply reviewed media patch
         run: python3 fork/apply_media_patch.py
       - name: Validate stable Android app
@@ -62,6 +64,7 @@ jobs:
           --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest'
           --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest'
           --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest'
+          --tests '*MainFrontHandlerSchedulerTest' --tests '*PlayerUIControllerTest' --tests '*VideoGroupTest'
           :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest'
           :exoplayer-library-sabr:testStstableDebugUnitTest
           :smarttubetv:assembleStstableDebug --console=plain

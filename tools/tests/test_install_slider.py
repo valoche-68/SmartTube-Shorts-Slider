@@ -460,6 +460,44 @@ class DeviceSelectionTest(unittest.TestCase):
         with patch('builtins.input', return_value='2'): adb.select()
         self.assertEqual(adb.serial, 'tv')
 
+    def test_conflicting_or_empty_targets_are_rejected_before_starting_adb(self):
+        with self.assertRaises(installer.InstallError):
+            self.adb(iter([])).select(serial='phone', connect='192.168.1.50', noninteractive=True)
+        for args in (['--connect', '192.168.1.50', '--device', 'phone'], ['--connect', ''], ['--device', '']):
+            with self.subTest(args=args), patch('sys.stderr', new=io.StringIO()), \
+                    patch.object(installer, 'Adb', side_effect=AssertionError('Must not contact ADB')):
+                with self.assertRaises(SystemExit) as ctx:
+                    installer.main([*args, '--yes'])
+                self.assertEqual(ctx.exception.code, 2)
+
+    def test_yes_cannot_fall_back_to_a_phone_when_tv_is_unavailable(self):
+        for state in ('offline', 'unauthorized', 'recovery'):
+            adb = installer.Adb.__new__(installer.Adb)
+            adb.serial = None
+            listing = f'List of devices attached\nphone\tdevice\ntv\t{state}\n'
+            adb.run = lambda *args: subprocess.CompletedProcess(args, 0, stdout=listing)
+            with self.subTest(state=state):
+                with self.assertRaises(installer.InstallError):
+                    adb.select(noninteractive=True)
+                self.assertIsNone(adb.serial)
+
+    def test_interactive_selection_pins_the_tv_before_authorization(self):
+        initial = [['phone', 'device'], ['tv', 'unauthorized']]
+        adb = self.adb(iter([initial, [['tv', 'device'], ['phone', 'device']]]))
+        with patch('builtins.input', side_effect=['2', '']):
+            adb.select()
+        self.assertEqual(adb.serial, 'tv')
+        adb = self.adb(iter([initial, initial]))
+        with patch('builtins.input', side_effect=['2', '']), self.assertRaises(installer.InstallError):
+            adb.select()
+        self.assertIsNone(adb.serial)
+
+    def test_single_unauthorized_tv_cannot_be_substituted_during_approval(self):
+        adb = self.adb(iter([[['tv', 'unauthorized']], [['phone', 'device']]]))
+        with patch('builtins.input', return_value=''), self.assertRaises(installer.InstallError):
+            adb.select()
+        self.assertIsNone(adb.serial)
+
     def test_connect_selects_the_requested_tv_even_when_a_phone_is_connected(self):
         adb = self.adb(iter([[['phone', 'device']], [['phone', 'device'], ['192.168.1.50:5555', 'device']]]))
         adb.select(connect='192.168.1.50', noninteractive=True)

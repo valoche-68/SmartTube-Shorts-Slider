@@ -78,50 +78,79 @@ public class PreparationStrategyTest {
         } finally { ReloadPlaybackGate.reset("next"); }
     }
 
-    @Test public void preparationUsesTheCurrentClientOverrideWithoutChangingIt() throws Exception {
+    @Test public void preparationInheritsRecentSuccessButNotTheCurrentVideosRecoveryOverride() throws Exception {
         Object active = activeContext();
-        Object old = contextField(active, "mNextClient");
+        Object oldRecent = contextField(active, "mRecentClient");
+        Object oldNext = contextField(active, "mNextClient");
         try {
             Object web = clientEntry(AppClient.WEB);
-            contextField(active, "mNextClient", web);
+            Object recovery = clientEntry(AppClient.TV_DOWNGRADED);
+            contextField(active, "mRecentClient", web);
+            contextField(active, "mNextClient", recovery);
             FormatInfoWrapper.LookupContext preparation = FormatInfoWrapper.createForPreparation(
                     VideoInfoService.createForPreparation());
             assertEquals(AppClient.WEB, preparation.getActualClient());
+            assertNull(contextField(preparation, "mNextClient"));
             preparation.switchNextClient(true);
-            assertNotEquals(AppClient.WEB, preparation.getActualClient());
-            assertSame(web, contextField(active, "mNextClient"));
+            assertNotNull(contextField(preparation, "mNextClient"));
+            assertSame(web, contextField(active, "mRecentClient"));
+            assertSame(recovery, contextField(active, "mNextClient"));
         } finally {
-            contextField(active, "mNextClient", old);
+            contextField(active, "mRecentClient", oldRecent);
+            contextField(active, "mNextClient", oldNext);
         }
     }
 
     @Test public void activationKeepsARecoveryChoiceMadeDuringPreparation() throws Exception {
         Object active = activeContext();
         Object oldClient = contextField(active, "mNextClient");
-        Object oldActual = contextField(active, "mActualClient");
+        Object oldRecent = contextField(active, "mRecentClient");
         Object oldGeneration = contextField(active, "strategyGeneration");
         Object oldCache = contextField(active, "mCachedFormatInfo");
         try {
             Object web = clientEntry(AppClient.WEB);
-            Object ios = clientEntry(AppClient.IOS);
-            contextField(active, "mNextClient", ios);
+            contextField(active, "mNextClient", null);
+            contextField(active, "mRecentClient", web);
             FormatInfoWrapper.LookupContext preparation = FormatInfoWrapper.createForPreparation(
                     VideoInfoService.createForPreparation());
-            contextField(preparation, "mActualClient", ios);
-            contextField(active, "mActualClient", web);
+            contextField(preparation, "mRecentClient", clientEntry(AppClient.TV));
             FormatInfoWrapper.switchNextClient(true);
-            AppClient recovery = FormatInfoWrapper.getActualClient();
+            Object recovery = contextField(active, "mNextClient");
+            assertNotNull(recovery);
             MediaItemFormatInfo next = format("next", false);
             FormatInfoWrapper.activatePreparedFormat(next, preparation);
             assertSame(next, contextField(active, "mCachedFormatInfo"));
-            assertSame(web, contextField(active, "mActualClient"));
-            assertEquals(recovery, FormatInfoWrapper.getActualClient());
-            assertNotEquals(AppClient.IOS, recovery);
+            assertSame(web, contextField(active, "mRecentClient"));
+            assertSame(recovery, contextField(active, "mNextClient"));
+            assertEquals(AppClient.WEB, FormatInfoWrapper.getActualClient());
         } finally {
             contextField(active, "mNextClient", oldClient);
-            contextField(active, "mActualClient", oldActual);
+            contextField(active, "mRecentClient", oldRecent);
             contextField(active, "strategyGeneration", oldGeneration);
             contextField(active, "mCachedFormatInfo", oldCache);
+        }
+    }
+
+    @Test public void newVideoDropsRecoveryButReusesTheLastWorkingClient() throws Exception {
+        FakeContext lookup = new FakeContext(format("first", true), format("first", false));
+        lookup.getFormatInfo("first", null);
+        assertEquals(AppClient.WEB, lookup.getActualClient());
+        lookup.switchNextClient(true);
+        assertNotNull(contextField(lookup, "mNextClient"));
+        lookup.calls.clear();
+        lookup.getFormatInfo("second", null);
+        assertEquals(Arrays.asList("auth", "innertube"), lookup.calls);
+        assertNull(contextField(lookup, "mNextClient"));
+    }
+
+    @Test public void liveAndReplaysDoNotReplaceTheWorkingVideoClient() throws Exception {
+        for (String flag : Arrays.asList("isLive", "isLiveContent")) {
+            FakeContext lookup = new FakeContext(format("live", false, flag), null);
+            contextField(lookup, "mRecentClient", clientEntry(AppClient.WEB));
+            contextField(lookup, "mNextClient", clientEntry(AppClient.TV));
+            assertNotNull(lookup.getFormatInfo("live", null));
+            assertEquals(Arrays.asList("auth", "legacy"), lookup.calls);
+            assertEquals(AppClient.WEB, lookup.getActualClient());
         }
     }
 
@@ -270,7 +299,7 @@ public class PreparationStrategyTest {
         }
     }
 
-    @Test public void actualClientUpdatesSerializeWithStrategyLock() throws Exception {
+    @Test public void recentClientUpdatesSerializeWithStrategyLock() throws Exception {
         CountDownLatch requestDone = new CountDownLatch(1);
         MediaItemFormatInfo playable = format("next", false);
         FakeContext isolated = new FakeContext(playable, null) {
@@ -292,17 +321,18 @@ public class PreparationStrategyTest {
             while (worker.isAlive() && worker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
                 Thread.yield();
             }
-            assertEquals("mActualClient update must wait for strategyLock", Thread.State.BLOCKED, worker.getState());
-            assertNull(contextField(isolated, "mActualClient"));
+            assertEquals("mRecentClient update must wait for strategyLock", Thread.State.BLOCKED, worker.getState());
+            assertNull(contextField(isolated, "mRecentClient"));
         }
         worker.join(5000);
         assertFalse(worker.isAlive());
         assertNull(failure.get());
-        kotlin.Pair<?, ?> actual = (kotlin.Pair<?, ?>) contextField(isolated, "mActualClient");
+        kotlin.Pair<?, ?> actual = (kotlin.Pair<?, ?>) contextField(isolated, "mRecentClient");
         assertNotNull(actual);
         assertEquals(AppClient.TV, actual.getFirst());
         isolated.switchNextClient(true);
-        assertNotEquals(AppClient.TV, isolated.getActualClient());
+        assertEquals(AppClient.TV, isolated.getActualClient());
+        assertEquals(clientEntry(AppClient.TV_DOWNGRADED), contextField(isolated, "mNextClient"));
         isolated.resetClient();
         assertEquals(AppClient.TV, isolated.getActualClient());
     }
@@ -347,8 +377,13 @@ public class PreparationStrategyTest {
     }
 
     private static MediaItemFormatInfo format(String id, boolean unplayable) {
+        return format(id, unplayable, null);
+    }
+
+    private static MediaItemFormatInfo format(String id, boolean unplayable, String liveFlag) {
         return (MediaItemFormatInfo) Proxy.newProxyInstance(MediaItemFormatInfo.class.getClassLoader(),
                 new Class<?>[]{MediaItemFormatInfo.class}, (proxy, method, args) -> {
+                    if (method.getName().equals(liveFlag)) return true;
                     if (method.getName().equals("getVideoId")) return id;
                     if (method.getName().equals("isUnplayable")) return unplayable;
                     if (method.getName().equals("isCacheActual")) return !unplayable;

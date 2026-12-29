@@ -34,8 +34,8 @@ Sous Linux/macOS, `curl` doit être disponible pour lancer la commande. Sous Win
 ## 3. Suivre l’assistant
 
 1. S’il n’y a aucun appareil connecté, indiquez l’IP de la TV. Le port par défaut est `5555` ; `IP:PORT` permet de le préciser.
-2. Acceptez **Autoriser le débogage USB** sur la TV si la demande apparaît, puis revenez dans le terminal. Si la connexion échoue avant cette étape, vérifiez l’IP et le débogage, puis relancez.
-3. S’il y a plusieurs appareils, choisissez la TV. Le script affiche l’appareil ciblé, la version et l’architecture détectée par Android.
+2. Si plusieurs appareils apparaissent, sélectionnez la TV dans la liste. Vérifiez son identifiant, même si les autres appareils sont hors ligne.
+3. Si la TV le demande, acceptez **Autoriser le débogage USB** et revenez au terminal. Le script affiche ensuite la version et l’architecture de la cible. Si la connexion échoue, vérifiez l’adresse et le débogage ADB.
 4. Il télécharge notre APK depuis les releases de **ce dépôt**, compare sa taille et son SHA-256 aux métadonnées publiées, puis demande confirmation. Tapez **o** pour installer.
 5. Attendez **Installation vérifiée. Application non lancée.** Ouvrez ensuite Shorts Slider vous-même quand vous le souhaitez.
 
@@ -61,7 +61,7 @@ Ajoutez les options à la fin de la commande copiée :
 | `--dry-run` | Lire les informations de la TV et de la release, sans télécharger ni installer l’APK |
 | `--download-only` | Télécharger et vérifier l’APK sur le PC, sans ADB ; universel par défaut |
 | `--download-only --arch armeabi-v7a` | Choisir une architecture pour le téléchargement seul |
-| `--yes` | Accepter l’installation sans question ; appareil non ambigu obligatoire |
+| `--yes` | Installer sans confirmation. Si plusieurs appareils apparaissent, indiquez soit `--device`, soit `--connect`. |
 | `--help` | Afficher l’aide |
 
 Si le projet est déjà téléchargé, utilisez `sh tools/start.sh`, `& ([scriptblock]::Create((Get-Content -Raw .\tools\start.ps1)))` dans PowerShell, ou directement `python3 tools/install_slider.py` avec Python et ADB déjà disponibles.

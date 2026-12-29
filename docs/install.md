@@ -31,8 +31,8 @@ Linux/macOS need `curl` to start. If WinGet is missing on Windows, the launcher 
 ## 3. Follow the assistant
 
 1. If no device is connected, enter the TV’s IP. The default port is `5555`; use `IP:PORT` for a different port.
-2. Accept **Allow USB debugging** on the TV if prompted, then return to the terminal. If the connection fails first, check the address and debugging setting and rerun.
-3. Select the TV if several devices are connected. The assistant displays the device, version and architecture supported by Android.
+2. If several devices appear, select the TV from the list. Check its identifier even if the other devices are offline.
+3. If prompted on the TV, accept **Allow USB debugging** and return to the terminal. The assistant then shows the target version and architecture. If the connection fails, check the address and ADB debugging settings.
 4. It downloads our APK from **this repository’s releases**, verifies its size and SHA-256 against published metadata, and requests confirmation. Enter **o** to install.
 5. Wait for **Installation vérifiée. Application non lancée.** Open Shorts Slider yourself when ready.
 
@@ -58,7 +58,7 @@ Append these to the copied command:
 | `--dry-run` | Inspect device and release information without downloading or installing the APK |
 | `--download-only` | Download and verify an APK on the PC without ADB; universal by default |
 | `--download-only --arch armeabi-v7a` | Choose an architecture for a download-only operation |
-| `--yes` | Skip installation confirmation; requires an unambiguous device |
+| `--yes` | Skip confirmation. If several devices appear, specify either `--device` or `--connect`. |
 | `--help` | Show help |
 
 With a local checkout, use `sh tools/start.sh`, `& ([scriptblock]::Create((Get-Content -Raw .\tools\start.ps1)))` in PowerShell, or `python3 tools/install_slider.py` if prerequisites are already installed.

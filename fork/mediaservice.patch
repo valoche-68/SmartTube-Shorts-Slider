@@ -209,7 +209,7 @@ index 00000000..145db629
 +    }
 +}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
-index 19599106..99f784eb 100644
+index f7480853..48aa9602 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/service/internal/FormatInfoWrapper.kt
 @@ -14,12 +14,6 @@ import com.liskovsoft.youtubeapi.videoinfo.V2.VideoInfoService
@@ -224,12 +224,12 @@ index 19599106..99f784eb 100644
 -    private val lock = Any()
      private val CLIENT_LIST = arrayOf(
          Pair(AppClient.TV, ProviderType.LEGACY), // Supports auth. Fixes "please sign in" bug! (the best for Premium users)
-         Pair(AppClient.TV_SAMSUNG, ProviderType.LEGACY), // Supports auth. Still contains DASH formats
-@@ -38,204 +32,266 @@ internal object FormatInfoWrapper {
+         Pair(AppClient.TV_DOWNGRADED, ProviderType.LEGACY), // works with old UAs like old Cobalt and old Xbox (non-tcl players)
+@@ -38,215 +32,273 @@ internal object FormatInfoWrapper {
          //AppClient.TV_SIMPLY, // hangs?
          //AppClient.ANDROID_SDK_LESS, // doesn't require pot (hangs on Cronet!)
      )
--    private var mActualClient: Pair<AppClient, ProviderType>? = null
+-    private var mRecentClient: Pair<AppClient, ProviderType>? = null
 -    private var mNextClient: Pair<AppClient, ProviderType>? = null
 -    private var mIsUnplayable: Boolean = false
  
@@ -263,7 +263,8 @@ index 19599106..99f784eb 100644
 +
 +        internal fun createPreparation(service: VideoInfoService): LookupContext = synchronized(strategyLock) {
 +            LookupContext(service, true).also {
-+                it.mNextClient = mNextClient
++                // A recovery override belongs to the current video only.
++                it.mRecentClient = mRecentClient
 +                it.preparationGeneration = strategyGeneration
 +            }
 +        }
@@ -275,9 +276,10 @@ index 19599106..99f784eb 100644
 +            synchronized(strategyLock) {
 +                mCachedFormatInfo = format
 +                if (prepared != null && prepared.preparationGeneration == strategyGeneration) {
-+                    mActualClient = prepared.mActualClient
++                    mNextClient = null
++                    mRecentClient = prepared.mRecentClient
 +                    mIsUnplayable = false
-+                    persistClient()
++                    persistClient(mRecentClient)
 +                }
 +            }
 +        }
@@ -289,7 +291,7 @@ index 19599106..99f784eb 100644
 +        private val mLegacyProvider: (AppClient, String, String?) -> MediaItemFormatInfo? =
 +            { client, videoId, clickTrackingParams -> requestLegacyFormatInfo(client, videoId, clickTrackingParams) }
 +        private val lock = Any()
-+        @Volatile private var mActualClient: Pair<AppClient, ProviderType>? = null
++        @Volatile private var mRecentClient: Pair<AppClient, ProviderType>? = null
 +        @Volatile private var mNextClient: Pair<AppClient, ProviderType>? = null
 +        @Volatile private var mIsUnplayable: Boolean = false
  
@@ -300,21 +302,31 @@ index 19599106..99f784eb 100644
 +            if (videoId == null)
 +                return null
  
--                checkSigned()
+-                // Reset the next client if the videoId changes
+-                if (mCachedFormatInfo != null) {
+-                    mNextClient = null
+-                }
 +            try {
 +                synchronized(lock) {
 +                    //videoId = "K04WmBtVsOs"; // the testing video: Memories of Memories
  
--                val formatInfo = firstPlayable(videoId, clickTrackingParams)
+-                checkSigned()
 +                    val cachedFormatInfo = getCachedFormatInfo(videoId)
  
--                mIsUnplayable = formatInfo?.isUnplayable ?: true
+-                val formatInfo = firstPlayable(videoId, clickTrackingParams)
 +                    if (cachedFormatInfo != null) {
 +                        return cachedFormatInfo
 +                    }
  
--                setCachedFormatInfo(formatInfo, clickTrackingParams)
+-                mIsUnplayable = formatInfo?.isUnplayable ?: true
++                    if (Thread.currentThread().isInterrupted) return null
++                    if (mCachedFormatInfo != null) {
++                        synchronized(strategyLock) { mNextClient = null }
++                    }
 +                    checkSigned()
+ 
+-                setCachedFormatInfo(formatInfo, clickTrackingParams)
++                    val formatInfo = firstPlayable(videoId, clickTrackingParams)
  
 -                return formatInfo
 -            }
@@ -322,17 +334,15 @@ index 19599106..99f784eb 100644
 -            ReloadPlaybackGate.reset(videoId)
 -        }
 -    }
-+                    val formatInfo = firstPlayable(videoId, clickTrackingParams)
++                    synchronized(strategyLock) {
++                        mIsUnplayable = formatInfo?.isUnplayable ?: true
++                    }
  
 -    @JvmStatic
 -    fun switchNextClient(force: Boolean) {
 -        // Try to reset pot cache for the last video
--        if (!force && !mIsUnplayable && (mActualClient?.let { PoTokenGate.resetCache(it.first) } ?: false)) {
+-        if (!force && !mIsUnplayable && (mRecentClient?.let { PoTokenGate.resetCache(it.first) } ?: false)) {
 -            return
-+                    synchronized(strategyLock) {
-+                        mIsUnplayable = formatInfo?.isUnplayable ?: true
-+                    }
-+
 +                    setCachedFormatInfo(formatInfo, clickTrackingParams)
 +
 +                    return formatInfo
@@ -347,7 +357,7 @@ index 19599106..99f784eb 100644
 -    }
 +        fun switchNextClient(force: Boolean) {
 +            val actualClient = synchronized(strategyLock) {
-+                if (!force && !mIsUnplayable) mActualClient else null
++                if (!force && !mIsUnplayable) mRecentClient else null
 +            }
  
 -    @JvmStatic
@@ -432,35 +442,40 @@ index 19599106..99f784eb 100644
 +        }
  
 -    private fun firstPlayable(videoId: String, clickTrackingParams: String?): MediaItemFormatInfo? {
--        return firstInfoWith(videoId, clickTrackingParams) { !it.isUnplayable() }
--            ?: firstInfoWith(videoId, clickTrackingParams) { it.urlFormats != null } // fallback to regular formats (480p)
+-        return firstInfoWith(videoId, clickTrackingParams, true) { !it.isUnplayable() }
 -            ?: firstInfoWith(videoId, clickTrackingParams) { true } // fallback to error result
 -    }
 +        private fun firstPlayable(videoId: String, clickTrackingParams: String?): MediaItemFormatInfo? {
-+            return firstInfoWith(videoId, clickTrackingParams) { !it.isUnplayable() }
-+                ?: firstInfoWith(videoId, clickTrackingParams) { it.urlFormats != null } // fallback to regular formats (480p)
++            return firstInfoWith(videoId, clickTrackingParams, true) { !it.isUnplayable() }
 +                ?: firstInfoWith(videoId, clickTrackingParams) { true } // fallback to error result
 +        }
  
--    private fun firstInfoWith(videoId: String, clickTrackingParams: String?, infoTester: (MediaItemFormatInfo) -> Boolean): MediaItemFormatInfo? {
--        val beginClient = getClient()
+-    private fun firstInfoWith(videoId: String,
+-                              clickTrackingParams: String?,
+-                              persist: Boolean = false,
+-                              infoTester: (MediaItemFormatInfo) -> Boolean): MediaItemFormatInfo? {
+-        val beginClient = mNextClient ?: getClient()
 -        var nextClient = beginClient
-+        private fun firstInfoWith(videoId: String, clickTrackingParams: String?, infoTester: (MediaItemFormatInfo) -> Boolean): MediaItemFormatInfo? {
-+            val beginClient = getClient()
++        private fun firstInfoWith(videoId: String,
++                                  clickTrackingParams: String?,
++                                  persist: Boolean = false,
++                                  infoTester: (MediaItemFormatInfo) -> Boolean): MediaItemFormatInfo? {
++            val beginClient = mNextClient ?: getClient()
 +            var nextClient = beginClient
  
 -        do {
 -            // NOTE: History fix. CPN should be unique per each /player fetch
 -            AppService.instance().resetClientPlaybackNonce()
 +            do {
-+                if (isolated && Thread.currentThread().isInterrupted) return null
++                if (Thread.currentThread().isInterrupted) return null
  
 -            val result = getProvider(nextClient)(nextClient.first, videoId, clickTrackingParams)
 +                // NOTE: History fix. CPN should be unique per each /player fetch
 +                AppService.instance().resetClientPlaybackNonce()
  
 -            if (result != null && infoTester(result)) {
--                persistRecentTypeIfNeeded(nextClient, result)
+-                if (persist)
+-                    persistRecentClient(nextClient, result)
 -                return result
 -            }
 +                val result = getProvider(nextClient)(nextClient.first, videoId, clickTrackingParams)
@@ -468,7 +483,8 @@ index 19599106..99f784eb 100644
 -            nextClient = Helpers.getNextValue(CLIENT_LIST, nextClient)
 -        } while (nextClient != beginClient)
 +                if (result != null && infoTester(result)) {
-+                    persistRecentTypeIfNeeded(nextClient, result)
++                    if (persist)
++                        persistRecentClient(nextClient, result)
 +                    return result
 +                }
  
@@ -559,7 +575,7 @@ index 19599106..99f784eb 100644
 +        }
  
 -    private fun getClient(): Pair<AppClient, ProviderType> {
--        return mNextClient ?: CLIENT_LIST[0]
+-        return mRecentClient ?: CLIENT_LIST[0]
 -    }
 +        private fun getData(): MediaServiceData {
 +            return MediaServiceData.instance()
@@ -567,80 +583,79 @@ index 19599106..99f784eb 100644
  
 -    @JvmStatic
 -    fun getActualClient(): AppClient {
--        return (mNextClient ?: CLIENT_LIST[0]).first
+-        return getClient().first
 -    }
 +        private fun getClient(): Pair<AppClient, ProviderType> {
-+            return mNextClient ?: CLIENT_LIST[0]
++            return mRecentClient ?: CLIENT_LIST[0]
 +        }
  
 -    private fun switchNextClientInt() {
--        mNextClient = Helpers.getNextValue(CLIENT_LIST, mActualClient)
+-        mNextClient = Helpers.getNextValue(CLIENT_LIST, mNextClient ?: mRecentClient)
 -    }
 +        fun getActualClient(): AppClient {
-+            return (mNextClient ?: CLIENT_LIST[0]).first
++            return getClient().first
 +        }
  
 -    private fun resetClientInt() {
 -        mNextClient = null
--        mActualClient = CLIENT_LIST[0]
--        persistClient()
+-        mRecentClient = null
+-        persistClient(null)
 -    }
 +        private fun switchNextClientInt() {
-+            mNextClient = Helpers.getNextValue(CLIENT_LIST, mActualClient)
++            mNextClient = Helpers.getNextValue(CLIENT_LIST, mNextClient ?: mRecentClient)
 +        }
  
--    private fun persistClient() {
+-    private fun persistClient(client: Pair<AppClient, ProviderType>?) {
 -        if (!GlobalPreferences.isInitialized()) {
--            return;
+-            return
 +        private fun resetClientInt() {
 +            mNextClient = null
-+            mActualClient = CLIENT_LIST[0]
-+            persistClient()
++            mRecentClient = null
++            persistClient(null)
          }
  
--        val appClient = mActualClient?.first
-+        private fun persistClient() {
+-        val appClient = client?.first
++        private fun persistClient(client: Pair<AppClient, ProviderType>?) {
 +            if (isolated || !GlobalPreferences.isInitialized()) {
-+                return;
++                return
 +            }
  
 -        val ordinal = appClient?.ordinal ?: -1
-+            val appClient = mActualClient?.first
++            val appClient = client?.first
  
 -        if (getData().clientType != ordinal)
 -            getData().clientType = ordinal
 -    }
 +            val ordinal = appClient?.ordinal ?: -1
  
--    private fun persistRecentTypeIfNeeded(client: Pair<AppClient, ProviderType>, videoInfo: MediaItemFormatInfo?) {
--        if (videoInfo == null || videoInfo.isUnplayable() || client == mActualClient) {
+-    private fun persistRecentClient(client: Pair<AppClient, ProviderType>, videoInfo: MediaItemFormatInfo?) {
+-        if (videoInfo == null || videoInfo.isUnplayable()) {
 -            return
 +            if (getData().clientType != ordinal)
 +                getData().clientType = ordinal
          }
  
--        mActualClient = client
--        persistClient()
-+        private fun persistRecentTypeIfNeeded(client: Pair<AppClient, ProviderType>, videoInfo: MediaItemFormatInfo?) {
+-        // Skip live and past live because they may have a glitches
+-        if (!videoInfo.isLive && !videoInfo.isLiveContent)
+-            mRecentClient = client
++        private fun persistRecentClient(client: Pair<AppClient, ProviderType>, videoInfo: MediaItemFormatInfo?) {
 +            if (videoInfo == null || videoInfo.isUnplayable()) {
 +                return
 +            }
-+
+ 
+-        persistClient(client)
 +            synchronized(strategyLock) {
-+                if (client == mActualClient) {
-+                    return
-+                }
-+
-+                mActualClient = client
-+                persistClient()
++                // A live stream or replay may need a different client from regular videos.
++                if (!videoInfo.isLive && !videoInfo.isLiveContent)
++                    mRecentClient = client
++                persistClient(client)
 +            }
 +        }
      }
--}
+ }
 \ No newline at end of file
-+}
 diff --git a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
-index 610fbcd1..ae1bc8b9 100644
+index ecfc5b67..df100e7c 100644
 --- a/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
 +++ b/youtubeapi/src/main/java/com/liskovsoft/youtubeapi/videoinfo/V2/VideoInfoService.java
 @@ -16,6 +16,8 @@ import com.liskovsoft.youtubeapi.videoinfo.models.VideoInfo;
@@ -651,8 +666,8 @@ index 610fbcd1..ae1bc8b9 100644
 +import java.util.Collections;
  import java.util.List;
  
- import retrofit2.Call;
-@@ -25,20 +27,64 @@ public class VideoInfoService extends VideoInfoServiceBase {
+ import kotlin.LazyKt;
+@@ -26,20 +28,64 @@ public class VideoInfoService extends VideoInfoServiceBase {
      private static final AppClient IOS_CLIENT = AppClient.VISIONOS;
      private static final AppClient TV_CLIENT = AppClient.TV_DOWNGRADED;
      private static final AppClient WEB_CLIENT = AppClient.WEB_EMBED;
@@ -722,7 +737,16 @@ index 610fbcd1..ae1bc8b9 100644
          }
  
          return sInstance;
-@@ -193,22 +239,21 @@ public class VideoInfoService extends VideoInfoServiceBase {
+@@ -63,7 +109,7 @@ public class VideoInfoService extends VideoInfoServiceBase {
+         // Temp Live seeking fix. Fallback to DASH
+         if (result.getVideoDetails() != null && result.getVideoDetails().isLiveDvrDisabled()) {
+             VideoInfo videoInfoReal = getVideoInfoReal(AppClient.TV_DOWNGRADED, videoId, clickTrackingParams);
+-            if (!videoInfoReal.isUnplayable()) {
++            if (videoInfoReal != null && !videoInfoReal.isUnplayable()) {
+                 result = videoInfoReal;
+             }
+         }
+@@ -202,22 +248,21 @@ public class VideoInfoService extends VideoInfoServiceBase {
              // The translation languages list is global (same for every video), so fetch it once per session.
              // Previously a full extra WEB video info request ran before EVERY video whenever the list had < 100
              // entries, adding seconds to playback start on low-end devices.
