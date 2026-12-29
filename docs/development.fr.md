@@ -31,15 +31,14 @@ git config core.hooksPath .githooks
 python3 .github/scripts/check_sensitive_files.py
 python3 -m unittest discover -s tools/tests -v
 bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstableDebugUnitTest \
-  --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest' \
-  --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest' \
-  --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest' \
-  --tests '*MainFrontHandlerSchedulerTest' --tests '*PlayerUIControllerTest' --tests '*VideoGroupTest' \
   :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest' \
+  --tests '*DashInfoBaseTest' --tests '*DashInfoSabrTest' --tests '*EndScreenElementTest' \
+  --tests '*VideoInfoSabrOnlyTest' --tests '*MediaItemFormatInfoImplTest' --tests '*SearchCallRetryTest' \
+  --tests '*YouTubeMPDBuilderDurationTest' --tests '*ContinuationSkipperTest' \
   :exoplayer-library-sabr:testStstableDebugUnitTest
 ```
 
-Robolectric est fixé à 4.11.1 dans le module commun pour ces tests sous JDK 17 ; l'ancienne version 4.6.1 ne sait pas instrumenter les classes Java 17.
+Les tests du lecteur, du module vidéo et de SABR utilisent tous Robolectric 4.11.1 sous JDK 17. La commande exécute toutes les suites du lecteur et de SABR. Dans le module vidéo, elle sélectionne des tests sur données locales pour éviter toute dépendance à un compte ou à une vidéo en ligne.
 
 Après une modification de l'application ou du sous-module, exécuter `python3 fork/update_patches.py`, puis relire `fork/shorts.patch` et `fork/mediaservice.patch` ; **incrémenter explicitement la révision de publication** dans `fork/config.json` pour publier un correctif (hotfix) sur une version officielle déjà publiée (garder la même révision si le changement vise uniquement la prochaine version officielle). La génération utilise une liste explicite de fichiers publics pour le patch de l'application. Ne pas ajouter une modification générique au moteur vidéo sans validation spécifique.
 

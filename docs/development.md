@@ -31,15 +31,14 @@ git config core.hooksPath .githooks
 python3 .github/scripts/check_sensitive_files.py
 python3 -m unittest discover -s tools/tests -v
 bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstableDebugUnitTest \
-  --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest' \
-  --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest' \
-  --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest' \
-  --tests '*MainFrontHandlerSchedulerTest' --tests '*PlayerUIControllerTest' --tests '*VideoGroupTest' \
   :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest' \
+  --tests '*DashInfoBaseTest' --tests '*DashInfoSabrTest' --tests '*EndScreenElementTest' \
+  --tests '*VideoInfoSabrOnlyTest' --tests '*MediaItemFormatInfoImplTest' --tests '*SearchCallRetryTest' \
+  --tests '*YouTubeMPDBuilderDurationTest' --tests '*ContinuationSkipperTest' \
   :exoplayer-library-sabr:testStstableDebugUnitTest
 ```
 
-The common module pins Robolectric to 4.11.1 for these tests under JDK 17; the previous 4.6.1 version cannot instrument Java 17 classes.
+The common, video and SABR modules use Robolectric 4.11.1 on JDK 17. This command runs the complete common and SABR test suites. For the video module it selects tests with local fixtures so the build is independent of accounts and online videos.
 
 After changing the application or submodule, run `python3 fork/update_patches.py`, then review `fork/shorts.patch` and `fork/mediaservice.patch`; explicitly **increment the release revision** in `fork/config.json` when publishing a hotfix on an already published official version (keep the same revision if you intend to target only the next official version). Application patch generation uses an explicit list of public files. Do not make general video-engine changes without specific validation.
 

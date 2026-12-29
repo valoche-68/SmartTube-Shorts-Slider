@@ -483,11 +483,12 @@ def build(folder, provenance):
     folder = Path(folder)
     flavor = 'St' + channel
     run('bash', 'gradlew', '--init-script', ROOT / '.github/scripts/sabr-tests.gradle',
-        ':common:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsPreferencesTest', '--tests', '*NextVideoPreloaderTest',
-        '--tests', '*PlaybackNonceIsolationTest', '--tests', '*VideoShortsClassificationTest', '--tests', '*ShortsNavigationTest', '--tests', '*SuggestionsControllerTest',
-        '--tests', '*PreparationStrategyTest', '--tests', '*ShortsPreparationLifecycleTest',
-        '--tests', '*MainFrontHandlerSchedulerTest', '--tests', '*PlayerUIControllerTest', '--tests', '*VideoGroupTest',
+        ':common:test' + flavor + 'DebugUnitTest',
+        # The media module also has live network tests. Only use self-contained fixtures here.
         ':youtubeapi:test' + flavor + 'DebugUnitTest', '--tests', '*ShortsIdentityTest',
+        '--tests', '*DashInfoBaseTest', '--tests', '*DashInfoSabrTest', '--tests', '*EndScreenElementTest',
+        '--tests', '*VideoInfoSabrOnlyTest', '--tests', '*MediaItemFormatInfoImplTest', '--tests', '*SearchCallRetryTest',
+        '--tests', '*YouTubeMPDBuilderDurationTest', '--tests', '*ContinuationSkipperTest',
         ':exoplayer-library-sabr:test' + flavor + 'DebugUnitTest',
         ':smarttubetv:assemble' + flavor + 'Release', '--console=plain', cwd=folder)
     assets = make_assets(folder, provenance)

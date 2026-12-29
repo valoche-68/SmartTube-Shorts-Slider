@@ -61,11 +61,10 @@ jobs:
         if: inputs.build_install_apk != true
         run: >-
           bash gradlew --init-script .github/scripts/sabr-tests.gradle :common:testStstableDebugUnitTest
-          --tests '*ShortsPreferencesTest' --tests '*NextVideoPreloaderTest' --tests '*PlaybackNonceIsolationTest'
-          --tests '*VideoShortsClassificationTest' --tests '*ShortsNavigationTest' --tests '*SuggestionsControllerTest'
-          --tests '*PreparationStrategyTest' --tests '*ShortsPreparationLifecycleTest'
-          --tests '*MainFrontHandlerSchedulerTest' --tests '*PlayerUIControllerTest' --tests '*VideoGroupTest'
           :youtubeapi:testStstableDebugUnitTest --tests '*ShortsIdentityTest'
+          --tests '*DashInfoBaseTest' --tests '*DashInfoSabrTest' --tests '*EndScreenElementTest'
+          --tests '*VideoInfoSabrOnlyTest' --tests '*MediaItemFormatInfoImplTest' --tests '*SearchCallRetryTest'
+          --tests '*YouTubeMPDBuilderDurationTest' --tests '*ContinuationSkipperTest'
           :exoplayer-library-sabr:testStstableDebugUnitTest
           :smarttubetv:assembleStstableDebug --console=plain
       - name: Build verified stable APKs for validation
